@@ -8,6 +8,8 @@
                 <select name="mode" class="rounded-xl border-slate-300 text-sm">
                     <option value="">All Modes</option>
                     <option value="cash" {{ $mode === 'cash' ? 'selected' : '' }}>Cash</option>
+                    <option value="online" {{ $mode === 'online' ? 'selected' : '' }}>Online / UPI</option>
+                    <option value="split" {{ $mode === 'split' ? 'selected' : '' }}>Split (Mixed)</option>
                     <option value="credit" {{ $mode === 'credit' ? 'selected' : '' }}>Credit</option>
                 </select>
                 <select name="status" class="rounded-xl border-slate-300 text-sm">
@@ -61,7 +63,16 @@
                                         <div class="text-[11px] text-slate-500 normal-case">+{{ $do->hours_since_last_do }}h from prev DO</div>
                                     @endif
                                 </td>
-                                <td class="px-4 py-3 uppercase text-xs font-bold">{{ $do->payment_mode->value }}</td>
+                                <td class="px-4 py-3 uppercase text-xs font-bold">
+                                    <div>{{ $do->payment_mode->value }}</div>
+                                    @if ((float) $do->online_amount > 0 && (float) $do->cash_amount > 0)
+                                        <div class="text-[10px] font-normal text-slate-500 normal-case">
+                                            C: ₹{{ number_format((float) $do->cash_amount, 0) }} + O: ₹{{ number_format((float) $do->online_amount, 0) }}
+                                        </div>
+                                    @elseif ((float) $do->online_amount > 0 && $do->online_reference)
+                                        <div class="text-[10px] font-normal text-slate-500 normal-case">Ref: {{ $do->online_reference }}</div>
+                                    @endif
+                                </td>
                                 <td class="px-4 py-3 text-right font-semibold">{{ \App\Support\MoneyHelper::formatInr($do->amount) }}</td>
                                 <td class="px-4 py-3 text-right text-emerald-700">{{ \App\Support\MoneyHelper::formatInr($do->received_amount) }}</td>
                                 <td class="px-4 py-3 text-right font-bold {{ $do->outstanding() > 0 ? 'text-red-600' : 'text-slate-700' }}">

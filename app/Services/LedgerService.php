@@ -57,6 +57,13 @@ class LedgerService
         $entries = collect();
 
         foreach ($dos as $do) {
+            $payDetail = $do->payment_mode->value;
+            if ((float) $do->cash_amount > 0 && (float) $do->online_amount > 0) {
+                $payDetail = "split: Cash ₹{$do->cash_amount} + Online ₹{$do->online_amount}";
+            } elseif ((float) $do->online_amount > 0) {
+                $payDetail = "online ₹{$do->online_amount}".((float) $do->outstanding() > 0 ? ' + credit' : '');
+            }
+
             $entries->push([
                 'date' => $do->do_date->toDateString(),
                 'sort_time' => $do->do_time ?? '00:00:00',
@@ -64,7 +71,7 @@ class LedgerService
                 'id' => $do->id,
                 'type' => 'DO',
                 'ref_no' => $do->do_no,
-                'particulars' => "{$do->load_class->value} load ({$do->payment_mode->value})"
+                'particulars' => "{$do->load_class->value} load ({$payDetail})"
                     .($do->loading_place ? " — {$do->loading_place}" : ''),
                 'debit' => round((float) $do->amount, 2),
                 'credit' => round((float) $do->received_amount, 2),
@@ -258,6 +265,13 @@ class LedgerService
         $entries = collect();
 
         foreach ($dos as $do) {
+            $payDetail = $do->payment_mode->value;
+            if ((float) $do->cash_amount > 0 && (float) $do->online_amount > 0) {
+                $payDetail = "split: Cash ₹{$do->cash_amount} + Online ₹{$do->online_amount}";
+            } elseif ((float) $do->online_amount > 0) {
+                $payDetail = "online ₹{$do->online_amount}".((float) $do->outstanding() > 0 ? ' + credit' : '');
+            }
+
             $entries->push([
                 'date' => $do->do_date->toDateString(),
                 'sort_time' => $do->do_time ?? '00:00:00',
@@ -266,7 +280,7 @@ class LedgerService
                 'type' => 'DO',
                 'vehicle' => "{$do->vehicle_code} ({$do->vehicle_number})",
                 'ref_no' => $do->do_no,
-                'particulars' => "{$do->vehicle_number} — {$do->load_class->value} load ({$do->payment_mode->value})"
+                'particulars' => "{$do->vehicle_number} — {$do->load_class->value} load ({$payDetail})"
                     .($do->loading_place ? " — {$do->loading_place}" : ''),
                 'debit' => round((float) $do->amount, 2),
                 'credit' => round((float) $do->received_amount, 2),

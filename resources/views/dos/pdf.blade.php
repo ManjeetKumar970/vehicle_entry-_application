@@ -43,7 +43,13 @@
             <tr><td>DO Amount</td><td class="right"><strong>₹0.00 (Prepaid)</strong></td></tr>
         @else
             <tr><td>DO Amount</td><td class="right"><strong>{{ \App\Support\MoneyHelper::formatInr($do->amount) }}</strong></td></tr>
-            <tr><td>Cash Received</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->received_amount) }}</td></tr>
+            @if ((float) $do->cash_amount > 0)
+                <tr><td>Cash Received</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->cash_amount) }}</td></tr>
+            @endif
+            @if ((float) $do->online_amount > 0)
+                <tr><td>Online / UPI Received{{ $do->online_reference ? " ({$do->online_reference})" : '' }}</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->online_amount) }}</td></tr>
+            @endif
+            <tr><td>Total Paid on DO</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->received_amount) }}</td></tr>
             <tr><td>Balance Due</td><td class="right"><strong>{{ \App\Support\MoneyHelper::formatInr($do->outstanding()) }}</strong></td></tr>
         @endif
     </table>

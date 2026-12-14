@@ -200,8 +200,13 @@ class DoService
                 $computedAmount = 0.00;
                 $amountOverridden = false;
                 $overrideReason = null;
-                $mode = PaymentMode::Prepaid;
-                $received = 0.00;
+                $pay = [
+                    'payment_mode' => PaymentMode::Prepaid,
+                    'cash_amount' => 0.00,
+                    'online_amount' => 0.00,
+                    'online_reference' => null,
+                    'received_amount' => 0.00,
+                ];
             } else {
                 $computedAmount = (float) $preview['amount'];
                 $finalAmount = $computedAmount;
@@ -223,22 +228,7 @@ class DoService
                     $overrideReason = trim((string) ($data['override_reason'] ?? '')) ?: 'Manual rate override';
                 }
 
-                $mode = PaymentMode::from($data['payment_mode']);
-                if ($mode === PaymentMode::Prepaid) {
-                    $mode = PaymentMode::Cash;
-                }
-                $received = 0.00;
-                if ($mode === PaymentMode::Cash) {
-                    $received = isset($data['received_amount']) && $data['received_amount'] !== ''
-                        ? round((float) $data['received_amount'], 2)
-                        : $finalAmount;
-
-                    if ($received < 0 || $received > $finalAmount) {
-                        throw ValidationException::withMessages([
-                            'received_amount' => 'प्राप्त नकद राशि 0 और कुल राशि के बीच होनी चाहिए।',
-                        ]);
-                    }
-                }
+                $pay = $this->resolvePaymentBreakdown($data, $finalAmount);
             }
 
             $doNo = $data['do_no'] ?? $this->sequences->nextDoNumber($data['do_date']);
@@ -272,8 +262,11 @@ class DoService
                 'prepaid_trip_index' => $prepaidIndex,
                 'prepaid_trips_remaining' => $prepaidRemAfter,
                 'amount' => $finalAmount,
-                'payment_mode' => $mode->value,
-                'received_amount' => $received,
+                'payment_mode' => $pay['payment_mode']->value,
+                'cash_amount' => $pay['cash_amount'],
+                'online_amount' => $pay['online_amount'],
+                'online_reference' => $pay['online_reference'],
+                'received_amount' => $pay['received_amount'],
                 'loading_place' => $data['loading_place'] ?? null,
                 'party_name' => $data['party_name'] ?? $resolvedOwnerName,
                 'material' => $data['material'] ?? null,
@@ -338,7 +331,6 @@ class DoService
         return DB::transaction(function () use ($do, $data, $actor) {
             $oldVehicleId = $do->vehicle_id;
             $vehicle = Vehicle::query()->lockForUpdate()->findOrFail($data['vehicle_id']);
-            $mode = PaymentMode::from($data['payment_mode']);
             $doAt = $this->parseDateTime($data['do_date'], $data['do_time']);
 
             $newAmount = (float) $do->amount;
@@ -356,17 +348,15 @@ class DoService
                 $overrideReason = trim((string) ($data['override_reason'] ?? '')) ?: 'Edited rate override';
             }
 
-            $received = 0.00;
-            if ($mode === PaymentMode::Cash) {
-                $received = isset($data['received_amount']) && $data['received_amount'] !== ''
-                    ? round((float) $data['received_amount'], 2)
-                    : $newAmount;
-                if ($received < 0 || $received > $newAmount) {
-                    throw ValidationException::withMessages([
-                        'received_amount' => 'प्राप्त नकद राशि 0 और कुल राशि के बीच होनी चाहिए।',
-                    ]);
-                }
-            }
+            $pay = $do->is_prepaid_trip
+                ? [
+                    'payment_mode' => PaymentMode::Prepaid,
+                    'cash_amount' => 0.00,
+                    'online_amount' => 0.00,
+                    'online_reference' => null,
+                    'received_amount' => 0.00,
+                ]
+                : $this->resolvePaymentBreakdown($data, $newAmount);
 
             $owner = $this->resolveDoOwner($data, $vehicle);
             $resolvedOwnerName = $owner?->name ?? $vehicle->owner_name;
@@ -385,8 +375,11 @@ class DoService
                 'driver_name' => $data['driver_name'] ?? $vehicle->driver_name,
                 'mobile' => $data['mobile'] ?? $vehicle->mobile,
                 'amount' => $newAmount,
-                'payment_mode' => $mode->value,
-                'received_amount' => $received,
+                'payment_mode' => $pay['payment_mode']->value,
+                'cash_amount' => $pay['cash_amount'],
+                'online_amount' => $pay['online_amount'],
+                'online_reference' => $pay['online_reference'],
+                'received_amount' => $pay['received_amount'],
                 'loading_place' => $data['loading_place'] ?? null,
                 'party_name' => $data['party_name'] ?? $resolvedOwnerName,
                 'material' => $data['material'] ?? null,
@@ -494,8 +487,12 @@ class DoService
                     : (float) $rate->second_load_rate;
                 $updates['amount'] = round($newAmount, 2);
 
-                if ($item->payment_mode === PaymentMode::Cash && (float) $item->received_amount > $newAmount) {
-                    $updates['received_amount'] = round($newAmount, 2);
+                if ((float) $item->received_amount > $newAmount) {
+                    $cappedCash = min((float) $item->cash_amount, $newAmount);
+                    $cappedOnline = max(0.00, round(min((float) $item->online_amount, $newAmount - $cappedCash), 2));
+                    $updates['cash_amount'] = round($cappedCash, 2);
+                    $updates['online_amount'] = round($cappedOnline, 2);
+                    $updates['received_amount'] = round($cappedCash + $cappedOnline, 2);
                 }
             }
 
@@ -543,6 +540,104 @@ class DoService
             'rotation_started_at' => $currentAt->copy(),
             'rotation_expires_at' => $currentAt->copy()->addHours($rotationHours),
             'last_do_at' => $currentAt->copy(),
+        ];
+    }
+
+    /**
+     * Resolve cash, online, credit split and canonical payment_mode for a DO.
+     *
+     * @return array{
+     *   payment_mode: PaymentMode,
+     *   cash_amount: float,
+     *   online_amount: float,
+     *   online_reference: ?string,
+     *   received_amount: float
+     * }
+     */
+    private function resolvePaymentBreakdown(array $data, float $finalAmount): array
+    {
+        $requestedMode = PaymentMode::from($data['payment_mode']);
+        if ($requestedMode === PaymentMode::Prepaid) {
+            $requestedMode = PaymentMode::Cash;
+        }
+
+        $onlineRef = trim((string) ($data['online_reference'] ?? '')) ?: null;
+        $hasSplitInputs = (array_key_exists('cash_amount', $data) && $data['cash_amount'] !== null && $data['cash_amount'] !== '')
+            || (array_key_exists('online_amount', $data) && $data['online_amount'] !== null && $data['online_amount'] !== '');
+
+        if ($hasSplitInputs) {
+            $cash = round((float) ($data['cash_amount'] ?? 0), 2);
+            $online = round((float) ($data['online_amount'] ?? 0), 2);
+
+            if ($cash < 0 || $online < 0 || round($cash + $online, 2) > $finalAmount) {
+                throw ValidationException::withMessages([
+                    'received_amount' => 'नकद और ऑनलाइन का योग कुल DO राशि से अधिक नहीं हो सकता।',
+                ]);
+            }
+
+            $received = round($cash + $online, 2);
+
+            if ($cash === 0.0 && $online === 0.0) {
+                $mode = PaymentMode::Credit;
+            } elseif ($cash > 0.0 && $online === 0.0 && $received === $finalAmount) {
+                $mode = PaymentMode::Cash;
+            } elseif ($online > 0.0 && $cash === 0.0 && $received === $finalAmount) {
+                $mode = PaymentMode::Online;
+            } else {
+                $mode = PaymentMode::Split;
+            }
+
+            return [
+                'payment_mode' => $mode,
+                'cash_amount' => $cash,
+                'online_amount' => $online,
+                'online_reference' => $online > 0 ? $onlineRef : null,
+                'received_amount' => $received,
+            ];
+        }
+
+        if ($requestedMode === PaymentMode::Credit) {
+            return [
+                'payment_mode' => PaymentMode::Credit,
+                'cash_amount' => 0.00,
+                'online_amount' => 0.00,
+                'online_reference' => null,
+                'received_amount' => 0.00,
+            ];
+        }
+
+        $received = isset($data['received_amount']) && $data['received_amount'] !== ''
+            ? round((float) $data['received_amount'], 2)
+            : $finalAmount;
+
+        if ($received < 0 || $received > $finalAmount) {
+            throw ValidationException::withMessages([
+                'received_amount' => 'प्राप्त राशि 0 और कुल राशि के बीच होनी चाहिए।',
+            ]);
+        }
+
+        if ($requestedMode === PaymentMode::Online) {
+            $mode = ($received > 0 && $received < $finalAmount)
+                ? PaymentMode::Split
+                : ($received === 0.0 ? PaymentMode::Credit : PaymentMode::Online);
+
+            return [
+                'payment_mode' => $mode,
+                'cash_amount' => 0.00,
+                'online_amount' => $received,
+                'online_reference' => $received > 0 ? $onlineRef : null,
+                'received_amount' => $received,
+            ];
+        }
+
+        return [
+            'payment_mode' => $requestedMode === PaymentMode::Split
+                ? ($received === 0.0 ? PaymentMode::Credit : PaymentMode::Split)
+                : PaymentMode::Cash,
+            'cash_amount' => $received,
+            'online_amount' => 0.00,
+            'online_reference' => null,
+            'received_amount' => $received,
         ];
     }
 

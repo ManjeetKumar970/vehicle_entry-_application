@@ -43,6 +43,23 @@
             </div>
         </div>
 
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="bg-blue-50 rounded-2xl border border-blue-200 p-4 shadow-sm flex items-center justify-between">
+                <div>
+                    <div class="text-xs text-blue-800 uppercase font-semibold">Online / UPI on DOs (Bank — Not in Cash Drawer)</div>
+                    <div class="mt-1 text-lg font-extrabold text-blue-900">{{ \App\Support\MoneyHelper::formatInr($cashBook['online_do_receipts'] ?? 0) }}</div>
+                </div>
+                <span class="text-2xl">📱</span>
+            </div>
+            <div class="bg-blue-50 rounded-2xl border border-blue-200 p-4 shadow-sm flex items-center justify-between">
+                <div>
+                    <div class="text-xs text-blue-800 uppercase font-semibold">Online / Bank Credit Payments (Not in Cash Drawer)</div>
+                    <div class="mt-1 text-lg font-extrabold text-blue-900">{{ \App\Support\MoneyHelper::formatInr($cashBook['online_payments'] ?? 0) }}</div>
+                </div>
+                <span class="text-2xl">🏦</span>
+            </div>
+        </div>
+
         @can('day.lock')
             <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 class="font-bold text-navy-800 mb-3">Locked Dates History</h3>

@@ -56,7 +56,16 @@
                     <div class="flex justify-between"><span>Amount on DO:</span><strong>₹0.00 (Covered under Prepaid Contract)</strong></div>
                 @else
                     <div class="flex justify-between"><span>DO Amount:</span><strong>{{ \App\Support\MoneyHelper::formatInr($do->amount) }}</strong></div>
-                    <div class="flex justify-between"><span>Cash Received:</span><span>{{ \App\Support\MoneyHelper::formatInr($do->received_amount) }}</span></div>
+                    @if ((float) $do->cash_amount > 0)
+                        <div class="flex justify-between"><span>Cash Received:</span><span>{{ \App\Support\MoneyHelper::formatInr($do->cash_amount) }}</span></div>
+                    @endif
+                    @if ((float) $do->online_amount > 0)
+                        <div class="flex justify-between">
+                            <span>Online / UPI Received{{ $do->online_reference ? " ({$do->online_reference})" : '' }}:</span>
+                            <span>{{ \App\Support\MoneyHelper::formatInr($do->online_amount) }}</span>
+                        </div>
+                    @endif
+                    <div class="flex justify-between"><span>Total Paid on DO:</span><span>{{ \App\Support\MoneyHelper::formatInr($do->received_amount) }}</span></div>
                     <div class="flex justify-between"><span>Allocated via Payments:</span><span>{{ \App\Support\MoneyHelper::formatInr($do->allocatedAmount()) }}</span></div>
                     <div class="flex justify-between text-base font-extrabold text-navy-800 pt-1 border-t border-dashed border-slate-300">
                         <span>Balance Due:</span>

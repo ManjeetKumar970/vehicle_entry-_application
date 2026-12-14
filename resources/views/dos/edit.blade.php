@@ -1,5 +1,38 @@
 <x-app-layout title="Edit DO" headerTitle="Edit DO: {{ $do->do_no }}">
-    <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+    @php
+        $initialMode = old('payment_mode', $do->payment_mode->value);
+        $initialCash = old('cash_amount', (string) $do->cash_amount);
+        $initialOnline = old('online_amount', (string) $do->online_amount);
+    @endphp
+    <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm"
+         x-data="{
+            paymentMode: @json($initialMode),
+            amount: @json((float) old('amount', $do->amount)),
+            cashAmount: @json($initialCash),
+            onlineAmount: @json($initialOnline),
+            get totalPaid() {
+                return Math.round((Number(this.cashAmount || 0) + Number(this.onlineAmount || 0)) * 100) / 100;
+            },
+            get creditBalance() {
+                return Math.max(0, Math.round((Number(this.amount || 0) - this.totalPaid) * 100) / 100);
+            },
+            get splitExceeded() {
+                return this.totalPaid > Number(this.amount || 0) + 0.001;
+            },
+            applyMode() {
+                const total = Number(this.amount || 0);
+                if (this.paymentMode === 'cash') {
+                    this.cashAmount = total;
+                    this.onlineAmount = 0;
+                } else if (this.paymentMode === 'online') {
+                    this.cashAmount = 0;
+                    this.onlineAmount = total;
+                } else if (this.paymentMode === 'credit') {
+                    this.cashAmount = 0;
+                    this.onlineAmount = 0;
+                }
+            }
+         }">
         <form method="POST" action="{{ route('dos.update', $do) }}" class="space-y-4">
             @csrf @method('PUT')
 
@@ -35,21 +68,43 @@
                 </div>
                 <div>
                     <label class="block text-sm font-semibold mb-1">Amount (₹) *</label>
-                    <input type="number" step="0.01" name="amount" value="{{ old('amount', $do->amount) }}"
+                    <input type="number" step="0.01" name="amount" x-model="amount"
                            {{ auth()->user()->can('do.override_amount') ? '' : 'readonly' }}
                            class="w-full rounded-xl border-slate-300" />
                 </div>
                 <div>
                     <label class="block text-sm font-semibold mb-1">Payment Mode *</label>
-                    <select name="payment_mode" class="w-full rounded-xl border-slate-300">
-                        <option value="cash" {{ old('payment_mode', $do->payment_mode->value) === 'cash' ? 'selected' : '' }}>Cash</option>
-                        <option value="credit" {{ old('payment_mode', $do->payment_mode->value) === 'credit' ? 'selected' : '' }}>Credit</option>
+                    <select name="payment_mode" x-model="paymentMode" @change="applyMode()" class="w-full rounded-xl border-slate-300">
+                        <option value="cash">Cash (नकद)</option>
+                        <option value="online">Online / UPI (ऑनलाइन)</option>
+                        <option value="split">Split (Cash + Online / Credit)</option>
+                        <option value="credit">Credit (उधार)</option>
                     </select>
                 </div>
-                <div>
-                    <label class="block text-sm font-semibold mb-1">Cash Received (₹)</label>
-                    <input type="number" step="0.01" name="received_amount" value="{{ old('received_amount', $do->received_amount) }}" class="w-full rounded-xl border-slate-300" />
+            </div>
+
+            <div x-show="paymentMode !== 'credit'" class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div x-show="paymentMode === 'cash' || paymentMode === 'split'">
+                    <label class="block text-xs font-semibold mb-1">Cash Paid (₹)</label>
+                    <input type="number" step="0.01" name="cash_amount" x-model="cashAmount" min="0" :max="amount" class="w-full rounded-xl border-slate-300 text-sm font-bold" />
                 </div>
+                <div x-show="paymentMode === 'online' || paymentMode === 'split'">
+                    <label class="block text-xs font-semibold mb-1">Online Paid (₹)</label>
+                    <input type="number" step="0.01" name="online_amount" x-model="onlineAmount" min="0" :max="amount" class="w-full rounded-xl border-slate-300 text-sm font-bold" />
+                </div>
+                <div x-show="paymentMode === 'online' || paymentMode === 'split' || Number(onlineAmount) > 0">
+                    <label class="block text-xs font-semibold mb-1">UTR / UPI Ref</label>
+                    <input type="text" name="online_reference" value="{{ old('online_reference', $do->online_reference) }}" class="w-full rounded-xl border-slate-300 text-sm" />
+                </div>
+                <input type="hidden" name="received_amount" :value="totalPaid.toFixed(2)" />
+                <div class="md:col-span-3 text-xs flex justify-between pt-1" :class="splitExceeded ? 'text-red-700 font-bold' : 'text-slate-600'">
+                    <span>Total Paid: <strong x-text="`₹${totalPaid.toFixed(2)}`"></strong></span>
+                    <span x-show="!splitExceeded">Credit Balance: <strong x-text="`₹${creditBalance.toFixed(2)}`"></strong></span>
+                    <span x-show="splitExceeded">⛔ Cash + Online exceeds DO Amount!</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label class="block text-sm font-semibold mb-1">Loading Place</label>
                     <input type="text" name="loading_place" value="{{ old('loading_place', $do->loading_place) }}" class="w-full rounded-xl border-slate-300" />
@@ -66,7 +121,7 @@
 
             <div class="flex justify-end gap-3 pt-2">
                 <a href="{{ route('dos.index') }}" class="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold">{{ __('app.cancel') }}</a>
-                <button type="submit" class="px-6 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-bold shadow">Update & Recalculate</button>
+                <button type="submit" :disabled="splitExceeded" class="px-6 py-2.5 rounded-xl bg-blue-600 disabled:opacity-50 text-white text-sm font-bold shadow">Update &amp; Recalculate</button>
             </div>
         </form>
     </div>

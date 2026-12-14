@@ -189,15 +189,15 @@
                         </div>
                     </template>
 
-                    <template x-if="vehicleInfo.credit_limit && (Number(vehicleInfo.outstanding) + Number(amount)) > Number(vehicleInfo.credit_limit) && paymentMode === 'credit'">
+                    <template x-if="vehicleInfo.credit_limit && creditBalance > 0 && (Number(vehicleInfo.outstanding) + creditBalance) > Number(vehicleInfo.credit_limit)">
                         <div class="text-xs font-bold text-red-700">
-                            ⚠ Warning: This credit DO will exceed vehicle credit limit!
+                            ⚠ Warning: Credit portion (₹<span x-text="creditBalance.toFixed(2)"></span>) will exceed vehicle credit limit!
                         </div>
                     </template>
 
-                    <template x-if="vehicleInfo.owner_credit_limit && vehicleInfo.owner_outstanding !== null && (Number(vehicleInfo.owner_outstanding) + Number(amount)) > Number(vehicleInfo.owner_credit_limit) && paymentMode === 'credit'">
+                    <template x-if="vehicleInfo.owner_credit_limit && vehicleInfo.owner_outstanding !== null && creditBalance > 0 && (Number(vehicleInfo.owner_outstanding) + creditBalance) > Number(vehicleInfo.owner_credit_limit)">
                         <div class="text-xs font-bold text-red-700">
-                            ⚠ Warning: This credit DO will exceed fleet owner's total credit limit!
+                            ⚠ Warning: Credit portion (₹<span x-text="creditBalance.toFixed(2)"></span>) will exceed fleet owner's total credit limit!
                         </div>
                     </template>
 
@@ -252,7 +252,7 @@
 
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-1">Amount (₹) *</label>
-                    <input type="number" step="0.01" name="amount" x-model="amount"
+                    <input type="number" step="0.01" name="amount" x-model="amount" @input="syncAmountsOnTotalChange()"
                            {{ $canOverride ? '' : 'readonly' }}
                            class="w-full rounded-xl border-slate-300 font-bold {{ $canOverride ? '' : 'bg-slate-100' }}" />
                     <x-input-error :messages="$errors->get('amount')" class="mt-1" />
@@ -271,35 +271,87 @@
                 <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-bold text-emerald-900 flex items-center justify-between">
                     <span>🎫 Prepaid Trips Contract Active — ₹0.00 billed on DO (Pre-paid / Fixed Contract)</span>
                     <input type="hidden" name="payment_mode" value="prepaid" />
+                    <input type="hidden" name="cash_amount" value="0" />
+                    <input type="hidden" name="online_amount" value="0" />
                     <input type="hidden" name="received_amount" value="0" />
                 </div>
             </template>
 
-            <div x-show="!previewMeta || !previewMeta.is_prepaid" class="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div x-show="!previewMeta || !previewMeta.is_prepaid" class="space-y-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">Payment Mode (भुगतान तरीका) *</label>
-                    <div class="flex gap-3">
-                        <label class="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border cursor-pointer font-bold text-sm"
-                               :class="paymentMode === 'cash' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300'">
-                            <input type="radio" name="payment_mode" value="cash" x-model="paymentMode" @change="receivedAmount = amount" :disabled="previewMeta && previewMeta.is_prepaid" class="sr-only" />
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <label class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border cursor-pointer font-bold text-xs sm:text-sm text-center"
+                               :class="paymentMode === 'cash' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
+                            <input type="radio" name="payment_mode" value="cash" x-model="paymentMode" @change="setPaymentPreset('cash')" :disabled="previewMeta && previewMeta.is_prepaid" class="sr-only" />
                             💵 Cash (नकद)
                         </label>
-                        <label class="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border cursor-pointer font-bold text-sm"
-                               :class="paymentMode === 'credit' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-700 border-slate-300'">
-                            <input type="radio" name="payment_mode" value="credit" x-model="paymentMode" @change="receivedAmount = 0" :disabled="previewMeta && previewMeta.is_prepaid" class="sr-only" />
-                            📒 Credit (उधार)
+                        <label class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border cursor-pointer font-bold text-xs sm:text-sm text-center"
+                               :class="paymentMode === 'online' ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
+                            <input type="radio" name="payment_mode" value="online" x-model="paymentMode" @change="setPaymentPreset('online')" :disabled="previewMeta && previewMeta.is_prepaid" class="sr-only" />
+                            📱 Online / UPI
+                        </label>
+                        <label class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border cursor-pointer font-bold text-xs sm:text-sm text-center"
+                               :class="paymentMode === 'split' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
+                            <input type="radio" name="payment_mode" value="split" x-model="paymentMode" @change="setPaymentPreset('split')" :disabled="previewMeta && previewMeta.is_prepaid" class="sr-only" />
+                            🔀 Split (Cash + Online/Credit)
+                        </label>
+                        <label class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border cursor-pointer font-bold text-xs sm:text-sm text-center"
+                               :class="paymentMode === 'credit' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
+                            <input type="radio" name="payment_mode" value="credit" x-model="paymentMode" @change="setPaymentPreset('credit')" :disabled="previewMeta && previewMeta.is_prepaid" class="sr-only" />
+                            📒 Full Credit (उधार)
                         </label>
                     </div>
                 </div>
 
-                <div x-show="paymentMode === 'cash'">
-                    <label class="block text-sm font-semibold text-slate-700 mb-1">Cash Received (प्राप्त नकद ₹)</label>
-                    <input type="number" step="0.01" name="received_amount" x-model="receivedAmount" :max="amount" min="0"
-                           :disabled="previewMeta && previewMeta.is_prepaid"
-                           class="w-full rounded-xl border-slate-300 font-bold" />
-                    <p class="text-xs text-slate-500 mt-1">Partial cash allowed; remaining becomes due in Khata.</p>
-                    <x-input-error :messages="$errors->get('received_amount')" class="mt-1" />
+                <div x-show="paymentMode !== 'credit'" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div x-show="paymentMode === 'cash' || paymentMode === 'split'">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Cash Paid (नकद प्राप्त ₹)</label>
+                        <input type="number" step="0.01" name="cash_amount" x-model="cashAmount" :max="amount" min="0"
+                               :disabled="previewMeta && previewMeta.is_prepaid"
+                               class="w-full rounded-xl border-slate-300 font-bold text-sm bg-white" />
+                        <x-input-error :messages="$errors->get('cash_amount')" class="mt-1" />
+                    </div>
+
+                    <div x-show="paymentMode === 'online' || paymentMode === 'split'">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Online / UPI Paid (ऑनलाइन प्राप्त ₹)</label>
+                        <input type="number" step="0.01" name="online_amount" x-model="onlineAmount" :max="amount" min="0"
+                               :disabled="previewMeta && previewMeta.is_prepaid"
+                               class="w-full rounded-xl border-slate-300 font-bold text-sm bg-white" />
+                        <x-input-error :messages="$errors->get('online_amount')" class="mt-1" />
+                    </div>
+
+                    <div x-show="paymentMode === 'online' || paymentMode === 'split' || Number(onlineAmount) > 0">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">UTR / UPI Ref (Optional)</label>
+                        <input type="text" name="online_reference" value="{{ old('online_reference') }}" placeholder="Txn ID / UPI Ref"
+                               :disabled="previewMeta && previewMeta.is_prepaid"
+                               class="w-full rounded-xl border-slate-300 text-sm bg-white" />
+                    </div>
                 </div>
+
+                <input type="hidden" name="received_amount" :value="totalPaid.toFixed(2)" :disabled="previewMeta && previewMeta.is_prepaid" />
+
+                {{-- Live Breakdown Summary --}}
+                <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border px-3.5 py-2.5 text-xs"
+                     :class="splitExceeded ? 'border-red-400 bg-red-50 text-red-700' : 'border-slate-200 text-slate-700'">
+                    <div class="flex flex-wrap gap-3">
+                        <span>Cash: <strong class="text-emerald-700" x-text="`₹${Number(cashAmount || 0).toFixed(2)}`"></strong></span>
+                        <span>Online: <strong class="text-blue-700" x-text="`₹${Number(onlineAmount || 0).toFixed(2)}`"></strong></span>
+                        <span>Total Paid: <strong class="text-navy-800" x-text="`₹${totalPaid.toFixed(2)}`"></strong></span>
+                    </div>
+                    <div>
+                        <template x-if="splitExceeded">
+                            <span class="font-extrabold text-red-700">⛔ Cash + Online exceeds DO Amount!</span>
+                        </template>
+                        <template x-if="!splitExceeded">
+                            <span>Balance on Credit (उधार शेष):
+                                <strong :class="creditBalance > 0 ? 'text-amber-700 text-sm' : 'text-emerald-700'"
+                                        x-text="`₹${creditBalance.toFixed(2)}`"></strong>
+                            </span>
+                        </template>
+                    </div>
+                </div>
+                <x-input-error :messages="$errors->get('received_amount')" class="mt-1" />
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -334,7 +386,7 @@
 
             <div class="flex justify-end gap-3 pt-2">
                 <a href="{{ route('dos.index') }}" class="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold">{{ __('app.cancel') }}</a>
-                <button type="submit" :disabled="submitting || (previewMeta && previewMeta.prepaid_exhausted)"
+                <button type="submit" :disabled="submitting || splitExceeded || (previewMeta && previewMeta.prepaid_exhausted)"
                         class="px-7 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold shadow-md">
                     <span x-show="!submitting">Save &amp; Print Receipt / रसीद बनाएं</span>
                     <span x-show="submitting" style="display: none;">Saving...</span>
@@ -436,7 +488,8 @@
                 doTime: @json((string) old('do_time', now()->format('H:i'))),
                 paymentMode: @json((string) old('payment_mode', 'cash')),
                 amount: @json((float) old('amount', 0)),
-                receivedAmount: @json((string) old('received_amount', '')),
+                cashAmount: @json((string) old('cash_amount', '0')),
+                onlineAmount: @json((string) old('online_amount', '0')),
                 computedAmount: 0,
                 hint: '',
                 previewMeta: null,
@@ -451,6 +504,46 @@
                 savingVehicle: false,
                 vehicleError: '',
                 newVehicle: { number: '', tyre: 10, type: '', owner_id: '', driver_name: '', mobile: '', allow_non_standard_number: false },
+                get totalPaid() {
+                    return Math.round((Number(this.cashAmount || 0) + Number(this.onlineAmount || 0)) * 100) / 100;
+                },
+                get creditBalance() {
+                    return Math.max(0, Math.round((Number(this.amount || 0) - this.totalPaid) * 100) / 100);
+                },
+                get splitExceeded() {
+                    if (this.previewMeta && this.previewMeta.is_prepaid) return false;
+                    return this.totalPaid > Number(this.amount || 0) + 0.001;
+                },
+                setPaymentPreset(mode) {
+                    const total = Number(this.amount || 0);
+                    if (mode === 'cash') {
+                        this.cashAmount = total;
+                        this.onlineAmount = 0;
+                    } else if (mode === 'online') {
+                        this.cashAmount = 0;
+                        this.onlineAmount = total;
+                    } else if (mode === 'credit') {
+                        this.cashAmount = 0;
+                        this.onlineAmount = 0;
+                    } else if (mode === 'split') {
+                        if (Number(this.cashAmount || 0) === 0 && Number(this.onlineAmount || 0) === 0) {
+                            this.cashAmount = total;
+                        }
+                    }
+                },
+                syncAmountsOnTotalChange() {
+                    const total = Number(this.amount || 0);
+                    if (this.paymentMode === 'cash') {
+                        this.cashAmount = total;
+                        this.onlineAmount = 0;
+                    } else if (this.paymentMode === 'online') {
+                        this.cashAmount = 0;
+                        this.onlineAmount = total;
+                    } else if (this.paymentMode === 'credit') {
+                        this.cashAmount = 0;
+                        this.onlineAmount = 0;
+                    }
+                },
                 get filteredVehicles() {
                     const q = this.search.trim().toLowerCase();
                     const qNorm = q.replace(/[\s-]+/g, '');
@@ -633,10 +726,11 @@
                     }
                     if (data.is_prepaid) {
                         this.paymentMode = 'prepaid';
-                        this.receivedAmount = 0;
+                        this.cashAmount = 0;
+                        this.onlineAmount = 0;
                     } else {
                         if (this.paymentMode === 'prepaid') this.paymentMode = 'cash';
-                        this.receivedAmount = this.paymentMode === 'cash' ? this.amount : 0;
+                        this.syncAmountsOnTotalChange();
                     }
                 },
                 init() {

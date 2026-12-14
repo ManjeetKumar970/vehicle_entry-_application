@@ -102,8 +102,8 @@ class ReportService
                     }
                 });
             })
-            ->when($type === 'cash_do', fn ($q) => $q->where('payment_mode', PaymentMode::Cash->value))
-            ->when($type === 'credit_do', fn ($q) => $q->where('payment_mode', PaymentMode::Credit->value))
+            ->when($type === 'cash_do', fn ($q) => $q->where('cash_amount', '>', 0))
+            ->when($type === 'credit_do', fn ($q) => $q->where(fn ($sub) => $sub->where('payment_mode', PaymentMode::Credit->value)->orWhereRaw('(amount - received_amount) > 0')))
             ->when($mode && $type === 'do_register', fn ($q) => $q->where('payment_mode', $mode))
             ->when($search !== '', function ($q) use ($search) {
                 $q->where(function ($sub) use ($search) {

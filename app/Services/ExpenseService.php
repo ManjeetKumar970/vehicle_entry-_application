@@ -109,7 +109,7 @@ class ExpenseService
         $priorDoCash = (float) DeliveryOrder::query()
             ->where('status', DoStatus::Active->value)
             ->whereDate('do_date', '<', $date)
-            ->sum('received_amount');
+            ->sum('cash_amount');
 
         $priorPayCash = (float) Payment::query()
             ->where('mode', CollectionMode::Cash->value)
@@ -126,10 +126,20 @@ class ExpenseService
         $todayDoCash = round((float) DeliveryOrder::query()
             ->where('status', DoStatus::Active->value)
             ->whereDate('do_date', $date)
-            ->sum('received_amount'), 2);
+            ->sum('cash_amount'), 2);
+
+        $todayDoOnline = round((float) DeliveryOrder::query()
+            ->where('status', DoStatus::Active->value)
+            ->whereDate('do_date', $date)
+            ->sum('online_amount'), 2);
 
         $todayPayCash = round((float) Payment::query()
             ->where('mode', CollectionMode::Cash->value)
+            ->whereDate('pay_date', $date)
+            ->sum('amount'), 2);
+
+        $todayPayOnline = round((float) Payment::query()
+            ->where('mode', '!=', CollectionMode::Cash->value)
             ->whereDate('pay_date', $date)
             ->sum('amount'), 2);
 
@@ -145,10 +155,12 @@ class ExpenseService
             'is_locked' => DayLock::isDateLocked($date),
             'opening_cash' => $openingCash,
             'cash_do_receipts' => $todayDoCash,
+            'online_do_receipts' => $todayDoOnline,
             'cash_payments' => $todayPayCash,
+            'online_payments' => $todayPayOnline,
             'cash_expenses' => $todayExpCash,
             'closing_cash' => $closingCash,
-            'dos' => DeliveryOrder::query()->where('status', DoStatus::Active->value)->whereDate('do_date', $date)->where('received_amount', '>', 0)->get(),
+            'dos' => DeliveryOrder::query()->where('status', DoStatus::Active->value)->whereDate('do_date', $date)->where('cash_amount', '>', 0)->get(),
             'payments' => Payment::query()->with('vehicle')->where('mode', CollectionMode::Cash->value)->whereDate('pay_date', $date)->get(),
             'expenses' => Expense::query()->with('category')->where('mode', ExpenseMode::Cash->value)->whereDate('expense_date', $date)->get(),
         ];

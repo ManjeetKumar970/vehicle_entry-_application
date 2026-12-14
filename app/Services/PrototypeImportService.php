@@ -200,6 +200,8 @@ class PrototypeImportService
                         'load_sequence' => $load === LoadClass::First ? 1 : 2,
                         'amount' => $amt,
                         'payment_mode' => $mode->value,
+                        'cash_amount' => $recv,
+                        'online_amount' => 0.00,
                         'received_amount' => $recv,
                         'loading_place' => $row['place'] ?? null,
                         'party_name' => $row['party'] ?? $vehicle->owner_name,
