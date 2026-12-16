@@ -2,9 +2,15 @@
     <div class="space-y-5" x-data="{ cancelDoNo: null, cancelAction: '' }">
         <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <form method="GET" action="{{ route('dos.index') }}" class="flex flex-wrap items-center gap-2.5 flex-1">
-                <input type="text" name="search" value="{{ $search }}" placeholder="DO No / Vehicle / Party..." class="rounded-xl border-slate-300 text-sm w-full sm:w-52" />
-                <input type="date" name="date_from" value="{{ $dateFrom }}" class="rounded-xl border-slate-300 text-sm" />
-                <input type="date" name="date_to" value="{{ $dateTo }}" class="rounded-xl border-slate-300 text-sm" />
+                <input type="text" name="search" value="{{ $search }}" placeholder="DO No / Vehicle / Owner / Party..." class="rounded-xl border-slate-300 text-sm w-full sm:w-52" />
+                <div class="flex items-center gap-1">
+                    <input type="date" name="date_from" value="{{ $dateFrom }}" title="From Date" class="rounded-xl border-slate-300 text-sm" />
+                    <input type="time" name="time_from" value="{{ $timeFrom }}" title="From Time" class="rounded-xl border-slate-300 text-sm" />
+                </div>
+                <div class="flex items-center gap-1">
+                    <input type="date" name="date_to" value="{{ $dateTo }}" title="To Date" class="rounded-xl border-slate-300 text-sm" />
+                    <input type="time" name="time_to" value="{{ $timeTo }}" title="To Time" class="rounded-xl border-slate-300 text-sm" />
+                </div>
                 <select name="mode" class="rounded-xl border-slate-300 text-sm">
                     <option value="">All Modes</option>
                     <option value="cash" {{ $mode === 'cash' ? 'selected' : '' }}>Cash</option>
@@ -57,8 +63,8 @@
                                     <div class="font-semibold text-slate-900">{{ $do->vehicle_code }} — {{ $do->vehicle_number }}</div>
                                     <div class="text-xs text-slate-500">{{ $do->tyre }}T &bull; {{ $do->owner_name ?: '-' }}</div>
                                 </td>
-                                <td class="px-4 py-3 uppercase text-xs font-semibold">
-                                    <div>Trip #{{ $do->trip_no }} (R{{ $do->rotation_no }} &bull; {{ $do->load_class->value }})</div>
+                                <td class="px-4 py-3 text-xs font-semibold">
+                                    <div>{{ $do->tripLabel() }} (Total #{{ $do->trip_no }} &bull; R{{ $do->rotation_no }})</div>
                                     @if ($do->hours_since_last_do !== null)
                                         <div class="text-[11px] text-slate-500 normal-case">+{{ $do->hours_since_last_do }}h from prev DO</div>
                                     @endif

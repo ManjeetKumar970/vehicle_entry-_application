@@ -13,7 +13,7 @@
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="font-sans antialiased bg-slate-100 text-slate-900" x-data="{ sidebarOpen: false }">
+<body class="font-sans antialiased bg-slate-100 text-slate-900 print:bg-white" x-data="{ sidebarOpen: false }">
 @php($activeCompany = \App\Support\TenantContext::company())
 <div class="min-h-screen flex">
     <div x-show="sidebarOpen" x-transition.opacity @click="sidebarOpen = false"
@@ -220,7 +220,7 @@
             @endif
         </div>
 
-        <main class="flex-1 p-4 sm:p-6">
+        <main class="flex-1 p-4 sm:p-6 print:p-0">
             {{ $slot }}
         </main>
     </div>

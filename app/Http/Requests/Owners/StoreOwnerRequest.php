@@ -18,6 +18,7 @@ class StoreOwnerRequest extends FormRequest
             'mobile' => ['nullable', 'digits:10'],
             'address' => ['nullable', 'string', 'max:255'],
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
+            'opening_balance' => ['nullable', 'numeric', 'min:0'],
             'note' => ['nullable', 'string', 'max:1000'],
             'is_active' => ['sometimes', 'boolean'],
         ];
@@ -27,7 +28,8 @@ class StoreOwnerRequest extends FormRequest
     {
         $this->merge([
             'name' => trim((string) $this->input('name')),
-            'mobile' => $this->input('mobile') ? preg_replace('/\D+/', '', (string) $this->input('mobile')) : null,
+            'mobile' => $this->input('mobile') ? trim((string) $this->input('mobile')) : null,
+            'opening_balance' => $this->input('opening_balance', 0) ?: 0,
             'is_active' => $this->boolean('is_active', true),
         ]);
     }

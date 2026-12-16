@@ -91,10 +91,14 @@ test('do supports full online, split cash+online, and partial cash/online+credit
     expect($cashBook['online_do_receipts'])->toBe(20000.0);
     expect($cashBook['closing_cash'])->toBe(7000.0);
 
-    // Receipt renders split breakdown cleanly
+    // Half-page receipt & full A4 PDF render split breakdown cleanly
     $this->actingAs($operator)->get(route('dos.receipt', $doSplitFull))
         ->assertOk()
+        ->assertSee('Half Page (A4 Half / A5)')
+        ->assertSee('HALF PAGE CUT LINE')
         ->assertSee('UTR-8882');
+
+    $this->actingAs($operator)->get(route('dos.pdf', $doSplitFull))->assertOk();
 });
 
 test('split payment rejects cash plus online exceeding total do amount', function () {

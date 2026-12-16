@@ -16,10 +16,25 @@
             <div class="grid grid-cols-2 gap-2 mb-4">
                 <div><strong>Receipt No:</strong> {{ $payment->receipt_no }}</div>
                 <div class="text-right"><strong>Date:</strong> {{ $payment->pay_date->format('d-m-Y') }}</div>
-                <div><strong>Vehicle:</strong> {{ $payment->vehicle?->code }} — {{ $payment->vehicle?->number }}</div>
+                <div>
+                    <strong>Fleet Owner:</strong>
+                    {{ $payment->owner?->name ?? $payment->vehicle?->owner?->name ?? $payment->vehicle?->owner_name ?? '-' }}
+                </div>
                 <div class="text-right"><strong>Mode:</strong> {{ $payment->mode->value }} {{ $payment->reference ? "({$payment->reference})" : '' }}</div>
-                <div class="col-span-2 text-lg font-extrabold text-emerald-700 pt-2">
-                    Amount Received: {{ \App\Support\MoneyHelper::formatInr($payment->amount) }}
+                <div class="col-span-2">
+                    <strong>Vehicle:</strong>
+                    {{ $payment->vehicle ? "{$payment->vehicle->code} — {$payment->vehicle->number}" : 'Owner Account (All Owner Vehicles)' }}
+                </div>
+                <div class="col-span-2 pt-2 space-y-0.5">
+                    <div class="text-lg font-extrabold text-emerald-700">
+                        Amount Received: {{ \App\Support\MoneyHelper::formatInr($payment->amount) }}
+                    </div>
+                    @if ((float) $payment->discount_amount > 0)
+                        <div class="text-sm font-bold text-amber-700">
+                            Settlement Discount Allowed: {{ \App\Support\MoneyHelper::formatInr($payment->discount_amount) }}
+                            &bull; Total Account Settled: {{ \App\Support\MoneyHelper::formatInr($payment->settledAmount()) }}
+                        </div>
+                    @endif
                 </div>
             </div>
 
@@ -27,12 +42,13 @@
                 <div class="font-bold text-navy-800 mb-2">DO Allocation Details:</div>
                 <table class="w-full text-xs border border-slate-200">
                     <thead class="bg-slate-50">
-                        <tr><th class="p-2 text-left">DO No</th><th class="p-2 text-left">DO Date</th><th class="p-2 text-right">Allocated</th></tr>
+                        <tr><th class="p-2 text-left">DO No</th><th class="p-2 text-left">Vehicle</th><th class="p-2 text-left">DO Date</th><th class="p-2 text-right">Allocated</th></tr>
                     </thead>
                     <tbody class="divide-y divide-slate-200">
                         @foreach ($payment->allocations as $alloc)
                             <tr>
                                 <td class="p-2 font-semibold">{{ $alloc->deliveryOrder?->do_no }}</td>
+                                <td class="p-2">{{ $alloc->deliveryOrder?->vehicle_number ?? '-' }}</td>
                                 <td class="p-2">{{ $alloc->deliveryOrder?->do_date?->format('d-m-Y') }}</td>
                                 <td class="p-2 text-right font-bold">{{ \App\Support\MoneyHelper::formatInr($alloc->amount) }}</td>
                             </tr>

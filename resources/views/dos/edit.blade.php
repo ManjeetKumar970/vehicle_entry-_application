@@ -1,62 +1,28 @@
 <x-app-layout title="Edit DO" headerTitle="Edit DO: {{ $do->do_no }}">
-    @php
-        $initialMode = old('payment_mode', $do->payment_mode->value);
-        $initialCash = old('cash_amount', (string) $do->cash_amount);
-        $initialOnline = old('online_amount', (string) $do->online_amount);
-    @endphp
     <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm"
-         x-data="{
-            paymentMode: @json($initialMode),
-            amount: @json((float) old('amount', $do->amount)),
-            cashAmount: @json($initialCash),
-            onlineAmount: @json($initialOnline),
-            get totalPaid() {
-                return Math.round((Number(this.cashAmount || 0) + Number(this.onlineAmount || 0)) * 100) / 100;
-            },
-            get creditBalance() {
-                return Math.max(0, Math.round((Number(this.amount || 0) - this.totalPaid) * 100) / 100);
-            },
-            get splitExceeded() {
-                return this.totalPaid > Number(this.amount || 0) + 0.001;
-            },
-            applyMode() {
-                const total = Number(this.amount || 0);
-                if (this.paymentMode === 'cash') {
-                    this.cashAmount = total;
-                    this.onlineAmount = 0;
-                } else if (this.paymentMode === 'online') {
-                    this.cashAmount = 0;
-                    this.onlineAmount = total;
-                } else if (this.paymentMode === 'credit') {
-                    this.cashAmount = 0;
-                    this.onlineAmount = 0;
-                }
-            }
-         }">
-        <form method="POST" action="{{ route('dos.update', $do) }}" class="space-y-4">
+         x-data="doEditForm()">
+        <form method="POST" action="{{ route('dos.update', $do) }}"
+              @keydown.enter="if ($event.target.tagName !== 'TEXTAREA' && $event.target.type !== 'submit') $event.preventDefault()"
+              @keydown.window.f3.prevent="$el.requestSubmit()"
+              class="space-y-4">
             @csrf @method('PUT')
+            <input type="hidden" name="owner_id" x-model="ownerId" />
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label class="block text-sm font-semibold mb-1">Vehicle *</label>
-                    <select name="vehicle_id" required class="w-full rounded-xl border-slate-300">
+                    <select name="vehicle_id" x-model="vehicleId" @change="onVehicleChange()" required class="w-full rounded-xl border-slate-300">
                         @foreach ($vehicles as $v)
-                            <option value="{{ $v->id }}" {{ (int) old('vehicle_id', $do->vehicle_id) === $v->id ? 'selected' : '' }}>
+                            <option value="{{ $v->id }}">
                                 {{ $v->code }} — {{ $v->number }} ({{ $v->tyre }}T)
                             </option>
                         @endforeach
                     </select>
                 </div>
                 <div>
-                    <label class="block text-sm font-semibold mb-1">Fleet Owner (गाड़ी मालिक)</label>
-                    <select name="owner_id" class="w-full rounded-xl border-slate-300">
-                        <option value="">-- Unassigned --</option>
-                        @foreach ($owners as $o)
-                            <option value="{{ $o->id }}" {{ (int) old('owner_id', $do->owner_id) === $o->id ? 'selected' : '' }}>
-                                {{ $o->name }}{{ $o->mobile ? " ({$o->mobile})" : '' }}
-                            </option>
-                        @endforeach
-                    </select>
+                    <label class="block text-sm font-semibold mb-1">Fleet Owner (Locked to Vehicle)</label>
+                    <input type="text" readonly :value="ownerLabel"
+                           class="w-full rounded-xl border-slate-300 bg-slate-100 text-slate-700 font-semibold" />
                 </div>
                 <div>
                     <label class="block text-sm font-semibold mb-1">DO Date *</label>
@@ -70,7 +36,7 @@
                     <label class="block text-sm font-semibold mb-1">Amount (₹) *</label>
                     <input type="number" step="0.01" name="amount" x-model="amount"
                            {{ auth()->user()->can('do.override_amount') ? '' : 'readonly' }}
-                           class="w-full rounded-xl border-slate-300" />
+                           class="w-full rounded-xl border-slate-300 {{ auth()->user()->can('do.override_amount') ? '' : 'bg-slate-100' }}" />
                 </div>
                 <div>
                     <label class="block text-sm font-semibold mb-1">Payment Mode *</label>
@@ -83,7 +49,7 @@
                 </div>
             </div>
 
-            <div x-show="paymentMode !== 'credit'" class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div x-show="paymentMode !== 'credit'" class="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 items-end">
                 <div x-show="paymentMode === 'cash' || paymentMode === 'split'">
                     <label class="block text-xs font-semibold mb-1">Cash Paid (₹)</label>
                     <input type="number" step="0.01" name="cash_amount" x-model="cashAmount" min="0" :max="amount" class="w-full rounded-xl border-slate-300 text-sm font-bold" />
@@ -96,8 +62,13 @@
                     <label class="block text-xs font-semibold mb-1">UTR / UPI Ref</label>
                     <input type="text" name="online_reference" value="{{ old('online_reference', $do->online_reference) }}" class="w-full rounded-xl border-slate-300 text-sm" />
                 </div>
+                <div>
+                    <label class="block text-xs font-semibold text-amber-800 mb-1">Remaining Credit Due (₹)</label>
+                    <input type="text" readonly :value="creditBalance.toFixed(2)"
+                           class="w-full rounded-xl border-amber-300 bg-amber-50 font-extrabold text-sm text-amber-900" />
+                </div>
                 <input type="hidden" name="received_amount" :value="totalPaid.toFixed(2)" />
-                <div class="md:col-span-3 text-xs flex justify-between pt-1" :class="splitExceeded ? 'text-red-700 font-bold' : 'text-slate-600'">
+                <div class="md:col-span-4 text-xs flex justify-between pt-1" :class="splitExceeded ? 'text-red-700 font-bold' : 'text-slate-600'">
                     <span>Total Paid: <strong x-text="`₹${totalPaid.toFixed(2)}`"></strong></span>
                     <span x-show="!splitExceeded">Credit Balance: <strong x-text="`₹${creditBalance.toFixed(2)}`"></strong></span>
                     <span x-show="splitExceeded">⛔ Cash + Online exceeds DO Amount!</span>
@@ -121,8 +92,63 @@
 
             <div class="flex justify-end gap-3 pt-2">
                 <a href="{{ route('dos.index') }}" class="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold">{{ __('app.cancel') }}</a>
-                <button type="submit" :disabled="splitExceeded" class="px-6 py-2.5 rounded-xl bg-blue-600 disabled:opacity-50 text-white text-sm font-bold shadow">Update &amp; Recalculate</button>
+                <button type="submit" :disabled="splitExceeded" class="px-6 py-2.5 rounded-xl bg-blue-600 disabled:opacity-50 text-white text-sm font-bold shadow">Update &amp; Recalculate (F3)</button>
             </div>
         </form>
     </div>
+
+    <script>
+        function doEditForm() {
+            const vehicles = @json($vehicles);
+            const owners = @json($owners);
+            const initialVehicleId = @json((string) old('vehicle_id', $do->vehicle_id));
+            const initialOwnerId = @json((string) old('owner_id', $do->owner_id ?? ''));
+
+            return {
+                vehicles,
+                owners,
+                vehicleId: initialVehicleId,
+                ownerId: initialOwnerId,
+                ownerNameFallback: @json((string) ($do->owner_name ?? '')),
+                paymentMode: @json((string) old('payment_mode', $do->payment_mode->value)),
+                amount: @json((float) old('amount', $do->amount)),
+                cashAmount: @json((string) old('cash_amount', (string) $do->cash_amount)),
+                onlineAmount: @json((string) old('online_amount', (string) $do->online_amount)),
+                get ownerLabel() {
+                    const o = this.owners.find(x => String(x.id) === String(this.ownerId));
+                    if (o) return o.mobile ? `${o.name} (${o.mobile})` : o.name;
+                    return this.ownerNameFallback || 'Unassigned';
+                },
+                get totalPaid() {
+                    return Math.round((Number(this.cashAmount || 0) + Number(this.onlineAmount || 0)) * 100) / 100;
+                },
+                get creditBalance() {
+                    return Math.max(0, Math.round((Number(this.amount || 0) - this.totalPaid) * 100) / 100);
+                },
+                get splitExceeded() {
+                    return this.totalPaid > Number(this.amount || 0) + 0.001;
+                },
+                onVehicleChange() {
+                    const v = this.vehicles.find(x => String(x.id) === String(this.vehicleId));
+                    if (v) {
+                        this.ownerId = v.owner_id ? String(v.owner_id) : '';
+                        this.ownerNameFallback = v.owner_name || '';
+                    }
+                },
+                applyMode() {
+                    const total = Number(this.amount || 0);
+                    if (this.paymentMode === 'cash') {
+                        this.cashAmount = total;
+                        this.onlineAmount = 0;
+                    } else if (this.paymentMode === 'online') {
+                        this.cashAmount = 0;
+                        this.onlineAmount = total;
+                    } else if (this.paymentMode === 'credit') {
+                        this.cashAmount = 0;
+                        this.onlineAmount = 0;
+                    }
+                }
+            };
+        }
+    </script>
 </x-app-layout>

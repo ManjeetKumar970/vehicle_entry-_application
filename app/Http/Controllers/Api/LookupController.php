@@ -233,12 +233,19 @@ class LookupController extends Controller
     public function previewPayment(Request $request, PaymentAllocationService $allocations): JsonResponse
     {
         $validated = $request->validate([
-            'vehicle_id' => ['required', 'integer', 'exists:vehicles,id'],
-            'amount' => ['required', 'numeric', 'min:0'],
+            'vehicle_id' => ['nullable', 'required_without:owner_id', 'integer', 'exists:vehicles,id'],
+            'owner_id' => ['nullable', 'required_without:vehicle_id', 'integer', 'exists:owners,id'],
+            'amount' => ['nullable', 'numeric', 'min:0'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         return response()->json(
-            $allocations->previewAllocation((int) $validated['vehicle_id'], (float) $validated['amount'])
+            $allocations->previewAllocation(
+                ! empty($validated['vehicle_id']) ? (int) $validated['vehicle_id'] : null,
+                (float) ($validated['amount'] ?? 0),
+                ! empty($validated['owner_id']) ? (int) $validated['owner_id'] : null,
+                (float) ($validated['discount_amount'] ?? 0),
+            )
         );
     }
 }

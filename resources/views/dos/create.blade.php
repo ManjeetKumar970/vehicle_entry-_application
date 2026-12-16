@@ -2,134 +2,122 @@
     @php($canOverride = auth()->user()->can('do.override_amount'))
     <div class="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm"
          x-data="doCreateForm()">
-        <form method="POST" action="{{ route('dos.store') }}" @submit="submitting = true" class="space-y-5">
+        <form x-ref="doForm"
+              method="POST"
+              action="{{ route('dos.store') }}"
+              @keydown.enter="handleFormEnter($event)"
+              @keydown.window.f3.prevent="triggerSave()"
+              @submit="onFormSubmit($event)"
+              class="space-y-5">
             @csrf
             <input type="hidden" name="idempotency_key" value="{{ $idempotencyKey }}" />
+            <input type="hidden" name="vehicle_id" x-model="selectedId" />
+            <input type="hidden" name="owner_id" x-model="selectedOwnerId" />
 
-            {{-- Vehicle Search & Selection --}}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="relative" @click.away="dropdownOpen = false">
-                    <label class="block text-sm font-semibold text-slate-700 mb-1">
-                        Enter Vehicle Number / Search (गाड़ी नंबर लिखें)
+            {{-- Single Unified Vehicle Search & Selection --}}
+            <div class="relative" @click.away="dropdownOpen = false">
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-sm font-semibold text-slate-700">
+                        Vehicle Number / Search (गाड़ी नंबर या कोड चुनें) *
                     </label>
-                    <div class="relative flex items-center">
-                        <input type="text"
-                               x-model="search"
-                               @input.debounce.150ms="onSearchInput()"
-                               @focus="if (search.trim().length >= 2) dropdownOpen = true"
-                               @keydown.arrow-down.prevent="moveHighlight(1)"
-                               @keydown.arrow-up.prevent="moveHighlight(-1)"
-                               @keydown.enter.prevent="selectHighlighted()"
-                               @keydown.escape="dropdownOpen = false"
-                               placeholder="Type vehicle no e.g. BR01AB1234, PK0, owner..."
-                               autocomplete="off"
-                               class="w-full rounded-xl border-slate-300 text-sm pr-16 uppercase focus:border-blue-600 focus:ring-blue-600" />
-                        <button type="button"
-                                x-show="search.length > 0"
-                                @click="clearSearch()"
-                                title="Clear"
-                                class="absolute right-8 text-slate-400 hover:text-slate-700 px-1.5 text-xs font-bold">
-                            ✕
-                        </button>
-                        <button type="button"
-                                @click="dropdownOpen = !dropdownOpen; remoteResults = null"
-                                title="Show all vehicles"
-                                class="absolute right-2 text-slate-500 hover:text-navy-800 px-1.5 text-xs font-bold">
-                            ▾
+                    <button type="button" @click="openVehicleModal(search)"
+                            class="text-xs font-bold text-blue-600 hover:underline">+ Quick Add New Vehicle</button>
+                </div>
+
+                {{-- Search Input (shown when no vehicle locked, or user clicks Change) --}}
+                <div x-show="!selectedId || changingVehicle" class="relative flex items-center">
+                    <input x-ref="vehicleSearchInput"
+                           type="text"
+                           data-allow-enter="1"
+                           x-model="search"
+                           @input.debounce.150ms="onSearchInput()"
+                           @focus="dropdownOpen = true"
+                           @keydown.arrow-down.prevent="moveHighlight(1)"
+                           @keydown.arrow-up.prevent="moveHighlight(-1)"
+                           @keydown.enter.prevent="selectHighlighted()"
+                           @keydown.escape="dropdownOpen = false"
+                           placeholder="Type vehicle no e.g. BR01AB1234, PK0, owner..."
+                           autocomplete="off"
+                           class="w-full rounded-xl border-slate-300 text-sm pr-16 uppercase focus:border-blue-600 focus:ring-blue-600" />
+                    <button type="button"
+                            x-show="search.length > 0"
+                            @click="clearSearch()"
+                            title="Clear"
+                            class="absolute right-8 text-slate-400 hover:text-slate-700 px-1.5 text-xs font-bold">
+                        ✕
+                    </button>
+                    <button type="button"
+                            @click="dropdownOpen = !dropdownOpen; remoteResults = null"
+                            title="Show all vehicles"
+                            class="absolute right-2 text-slate-500 hover:text-navy-800 px-1.5 text-xs font-bold">
+                        ▾
+                    </button>
+                </div>
+
+                {{-- Selected Vehicle Pill (replaces dual dropdown so you never select twice) --}}
+                <template x-if="selectedId && !changingVehicle">
+                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/70 px-4 py-3">
+                        <div class="text-sm">
+                            <span class="px-2 py-0.5 rounded bg-navy-800 text-white text-xs font-bold mr-2" x-text="selectedVehicleObj?.code || ''"></span>
+                            <strong class="text-navy-900" x-text="selectedVehicleObj?.number || search"></strong>
+                            <span class="text-xs text-slate-600 ml-2" x-text="selectedVehicleObj ? `${selectedVehicleObj.tyre} Tyre` : ''"></span>
+                            <span class="text-xs text-slate-700 ml-2"
+                                  x-text="`• Owner: ${vehicleInfo?.owner_name || selectedVehicleObj?.owner_name || 'Unassigned'}`"></span>
+                        </div>
+                        <button type="button" @click="startChangeVehicle()"
+                                class="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100">
+                            Change Vehicle
                         </button>
                     </div>
+                </template>
 
-                    <p x-show="search.trim().length > 0 && search.trim().length < 2 && !dropdownOpen"
-                       class="text-[11px] text-amber-700 mt-1" style="display: none;">
-                        Type at least 2 characters to auto-fetch vehicle &amp; owner details (or click ▾).
-                    </p>
+                <p x-show="vehicleSelectError" x-text="vehicleSelectError"
+                   class="text-xs font-bold text-red-600 mt-1" style="display: none;"></p>
+                <x-input-error :messages="$errors->get('vehicle_id')" class="mt-1" />
 
-                    {{-- Auto-shown Matching Vehicles List --}}
-                    <div x-show="dropdownOpen"
-                         x-transition
-                         class="absolute left-0 right-0 z-30 mt-1.5 bg-white rounded-xl border border-slate-300 shadow-xl max-h-72 overflow-y-auto divide-y divide-slate-100"
-                         style="display: none;">
-                        <div class="px-3 py-1.5 bg-slate-50 text-[11px] font-semibold text-slate-500 flex justify-between sticky top-0">
-                            <span>Matching Vehicles (<span x-text="filteredVehicles.length"></span>)</span>
-                            <span x-show="loadingSearch">Searching...</span>
-                        </div>
-                        <template x-for="(v, idx) in filteredVehicles" :key="v.id">
-                            <button type="button"
-                                    @click="selectVehicle(v)"
-                                    :class="idx === highlightedIndex ? 'bg-blue-50' : 'hover:bg-slate-50'"
-                                    class="w-full text-left px-3 py-2.5 transition flex items-center justify-between gap-2">
-                                <div>
-                                    <div class="font-bold text-sm text-navy-800">
-                                        <span x-text="v.code"></span> &mdash; <span x-text="v.number"></span>
-                                    </div>
-                                    <div class="text-xs text-slate-600">
-                                        <span x-text="`${v.tyre} Tyre`"></span>
-                                        <span x-show="v.type" x-text="`(${v.type})`"></span>
-                                        &bull; <span class="font-semibold text-navy-800" x-text="v.owner_name || 'No Owner'"></span>
-                                        <span x-show="v.mobile" x-text="` • ${v.mobile}`"></span>
-                                    </div>
+                {{-- Auto-shown Matching Vehicles List --}}
+                <div x-show="dropdownOpen && (!selectedId || changingVehicle)"
+                     x-transition
+                     class="absolute left-0 right-0 z-30 mt-1.5 bg-white rounded-xl border border-slate-300 shadow-xl max-h-72 overflow-y-auto divide-y divide-slate-100"
+                     style="display: none;">
+                    <div class="px-3 py-1.5 bg-slate-50 text-[11px] font-semibold text-slate-500 flex justify-between sticky top-0">
+                        <span>Matching Vehicles (<span x-text="filteredVehicles.length"></span>)</span>
+                        <span x-show="loadingSearch">Searching...</span>
+                    </div>
+                    <template x-for="(v, idx) in filteredVehicles" :key="v.id">
+                        <button type="button"
+                                @click="selectVehicle(v)"
+                                :class="idx === highlightedIndex ? 'bg-blue-50' : 'hover:bg-slate-50'"
+                                class="w-full text-left px-3 py-2.5 transition flex items-center justify-between gap-2">
+                            <div>
+                                <div class="font-bold text-sm text-navy-800">
+                                    <span x-text="v.code"></span> &mdash; <span x-text="v.number"></span>
                                 </div>
-                                <span class="text-xs font-bold text-blue-600 shrink-0">Select →</span>
-                            </button>
-                        </template>
-                        <div x-show="filteredVehicles.length === 0 && !loadingSearch" class="px-4 py-4 text-center text-xs text-slate-500 space-y-2">
-                            <div>No matching active vehicle found for "<span class="font-bold" x-text="search.trim().toUpperCase()"></span>".</div>
-                            <button type="button"
-                                    @click="openVehicleModal(search)"
-                                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold text-xs hover:bg-blue-700">
-                                + Quick Register Vehicle "<span x-text="search.trim().toUpperCase().replace(/[\s-]+/g, '')"></span>"
-                            </button>
-                        </div>
+                                <div class="text-xs text-slate-600">
+                                    <span x-text="`${v.tyre} Tyre`"></span>
+                                    <span x-show="v.type" x-text="`(${v.type})`"></span>
+                                    &bull; Owner: <span class="font-semibold text-navy-800" x-text="v.owner_name || 'No Owner'"></span>
+                                    <span x-show="v.mobile" x-text="` • ${v.mobile}`"></span>
+                                </div>
+                            </div>
+                            <span class="text-xs font-bold text-blue-600 shrink-0">Select →</span>
+                        </button>
+                    </template>
+                    <div x-show="filteredVehicles.length === 0 && !loadingSearch" class="px-4 py-4 text-center text-xs text-slate-500 space-y-2">
+                        <div>No matching active vehicle found for "<span class="font-bold" x-text="search.trim().toUpperCase()"></span>".</div>
+                        <button type="button"
+                                @click="openVehicleModal(search)"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold text-xs hover:bg-blue-700">
+                            + Quick Register Vehicle "<span x-text="search.trim().toUpperCase().replace(/[\s-]+/g, '')"></span>"
+                        </button>
                     </div>
-                </div>
-
-                <div>
-                    <div class="flex items-center justify-between mb-1">
-                        <label class="block text-sm font-semibold text-slate-700">Select Vehicle (गाड़ी चुनें) *</label>
-                        <button type="button" @click="openVehicleModal(search)"
-                                class="text-xs font-bold text-blue-600 hover:underline">+ Quick Add Vehicle</button>
-                    </div>
-                    <select name="vehicle_id" x-model="selectedId" @change="onVehicleSelectChange()" required class="w-full rounded-xl border-slate-300 text-sm">
-                        <option value="">-- Choose Vehicle --</option>
-                        <template x-for="v in vehicles" :key="v.id">
-                            <option :value="String(v.id)" x-text="`${v.code} — ${v.number} (${v.tyre}T ${v.owner_name || ''})`"></option>
-                        </template>
-                    </select>
-                    <x-input-error :messages="$errors->get('vehicle_id')" class="mt-1" />
                 </div>
             </div>
 
-            {{-- Owner Assignment Row --}}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 items-end">
-                <div>
-                    <div class="flex items-center justify-between mb-1">
-                        <label class="block text-sm font-semibold text-slate-700">Fleet Owner for DO (गाड़ी मालिक)</label>
-                        <button type="button" @click="openOwnerModal('do')"
-                                class="text-xs font-bold text-blue-600 hover:underline">+ Add Owner</button>
-                    </div>
-                    <select name="owner_id" x-model="selectedOwnerId" class="w-full rounded-xl border-slate-300 text-sm bg-white">
-                        <option value="">-- Unassigned / Walk-in --</option>
-                        <template x-for="o in owners" :key="o.id">
-                            <option :value="String(o.id)" x-text="o.mobile ? `${o.name} (${o.mobile})` : o.name"></option>
-                        </template>
-                    </select>
-                    <x-input-error :messages="$errors->get('owner_id')" class="mt-1" />
-                </div>
-
-                <div class="flex flex-col justify-center gap-1 pb-1">
-                    <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                        <input type="checkbox" name="update_vehicle_owner" value="1" x-model="updateVehicleOwner"
-                               class="rounded border-slate-300 text-blue-600" />
-                        Save selected owner as default owner on this vehicle
-                    </label>
-                    <p class="text-[11px] text-slate-500">Auto-filled from vehicle. Useful for owner-wise 100-vehicle consolidated reports.</p>
-                </div>
-            </div>
-
-            {{-- Live Vehicle Snapshot, Trip & 24h Rotation / Prepaid Contract Follow-up --}}
+            {{-- Live Vehicle & Locked Owner Snapshot, Trip & 24h Rotation / Prepaid Contract Follow-up --}}
             <template x-if="vehicleInfo && previewMeta">
                 <div class="rounded-xl border p-4 space-y-3 text-sm"
-                     :class="previewMeta.prepaid_exhausted ? 'border-red-300 bg-red-50' : (previewMeta.is_prepaid ? 'border-emerald-300 bg-emerald-50' : 'border-blue-200 bg-blue-50')">
+                     :class="previewMeta.prepaid_exhausted || ownerCreditBlocked ? 'border-red-400 bg-red-50' : (previewMeta.is_prepaid ? 'border-emerald-300 bg-emerald-50' : 'border-blue-200 bg-blue-50')">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="font-bold" :class="previewMeta.prepaid_exhausted ? 'text-red-800' : 'text-navy-800'" x-text="hint"></div>
                         <div class="flex flex-wrap gap-1.5 text-xs">
@@ -142,16 +130,16 @@
                             </template>
                             <template x-if="!previewMeta.is_prepaid">
                                 <span class="px-2.5 py-1 rounded-full bg-blue-600 text-white font-bold"
-                                      x-text="`Rotation #${previewMeta.rotation_no} (Load #${previewMeta.load_sequence})`"></span>
+                                      x-text="`${previewMeta.trip_label} (Rotation #${previewMeta.rotation_no})`"></span>
                             </template>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-700 bg-white/85 rounded-lg p-2.5 border border-slate-200">
                         <div>
-                            <span class="text-slate-500">Vehicle:</span>
+                            <span class="text-slate-500">Vehicle &amp; Owner (Locked):</span>
                             <strong x-text="`${vehicleInfo.code} | ${vehicleInfo.number} | ${vehicleInfo.tyre}T`"></strong>
-                            <div x-text="`Owner: ${vehicleInfo.owner_name || '-'}`"></div>
+                            <div class="font-semibold text-navy-800" x-text="`Owner: ${vehicleInfo.owner_name || '-'}`"></div>
                             <div x-show="vehicleInfo.driver_name || vehicleInfo.mobile"
                                  x-text="`Driver: ${vehicleInfo.driver_name || '-'} ${vehicleInfo.mobile ? '(' + vehicleInfo.mobile + ')' : ''}`"></div>
                         </div>
@@ -176,7 +164,8 @@
                                     <span class="text-slate-500">Vehicle Khata Due:</span>
                                     <div class="text-base font-extrabold text-red-600" x-text="`₹${Number(vehicleInfo.outstanding).toFixed(2)}`"></div>
                                     <div x-show="vehicleInfo.owner_outstanding !== null" class="text-[11px] text-slate-600">
-                                        Owner Total Due: <strong x-text="`₹${Number(vehicleInfo.owner_outstanding).toFixed(2)}`"></strong>
+                                        Owner Due: <strong x-text="`₹${Number(vehicleInfo.owner_outstanding).toFixed(2)}`"></strong>
+                                        <span x-show="vehicleInfo.owner_credit_limit" x-text="` / Limit ₹${Number(vehicleInfo.owner_credit_limit).toFixed(0)}`"></span>
                                     </div>
                                 </div>
                             </template>
@@ -189,15 +178,17 @@
                         </div>
                     </template>
 
-                    <template x-if="vehicleInfo.credit_limit && creditBalance > 0 && (Number(vehicleInfo.outstanding) + creditBalance) > Number(vehicleInfo.credit_limit)">
-                        <div class="text-xs font-bold text-red-700">
-                            ⚠ Warning: Credit portion (₹<span x-text="creditBalance.toFixed(2)"></span>) will exceed vehicle credit limit!
+                    <template x-if="ownerCreditBlocked">
+                        <div class="p-2.5 rounded-lg bg-red-100 border border-red-300 text-xs font-extrabold text-red-800">
+                            ⛔ BLOCKED: Owner credit limit (₹<span x-text="Number(vehicleInfo.owner_credit_limit).toFixed(2)"></span>) exceeded!
+                            Current Owner Due: ₹<span x-text="Number(vehicleInfo.owner_outstanding).toFixed(2)"></span> + New Credit: ₹<span x-text="creditBalance.toFixed(2)"></span>.
+                            Pay full Cash/Online or clear previous dues first.
                         </div>
                     </template>
 
-                    <template x-if="vehicleInfo.owner_credit_limit && vehicleInfo.owner_outstanding !== null && creditBalance > 0 && (Number(vehicleInfo.owner_outstanding) + creditBalance) > Number(vehicleInfo.owner_credit_limit)">
-                        <div class="text-xs font-bold text-red-700">
-                            ⚠ Warning: Credit portion (₹<span x-text="creditBalance.toFixed(2)"></span>) will exceed fleet owner's total credit limit!
+                    <template x-if="vehicleInfo.credit_limit && creditBalance > 0 && (Number(vehicleInfo.outstanding) + creditBalance) > Number(vehicleInfo.credit_limit)">
+                        <div class="text-xs font-bold text-amber-800">
+                            ⚠ Warning: Credit portion (₹<span x-text="creditBalance.toFixed(2)"></span>) exceeds vehicle credit limit (₹<span x-text="Number(vehicleInfo.credit_limit).toFixed(2)"></span>).
                         </div>
                     </template>
 
@@ -227,7 +218,7 @@
                                                 <td class="px-2.5 py-1.5" x-text="`${t.do_date} ${t.do_time}`"></td>
                                                 <td class="px-2.5 py-1.5 text-slate-600" x-text="t.hours_since_last_do !== null ? `+${t.hours_since_last_do}h` : 'Start'"></td>
                                                 <td class="px-2.5 py-1.5" x-text="t.material || '-'"></td>
-                                                <td class="px-2.5 py-1.5 text-right font-semibold" x-text="`₹${Number(t.amount).toFixed(0)} (${t.load_class})`"></td>
+                                                <td class="px-2.5 py-1.5 text-right font-semibold" x-text="`₹${Number(t.amount).toFixed(0)} (${t.trip_label})`"></td>
                                             </tr>
                                         </template>
                                     </tbody>
@@ -251,7 +242,7 @@
                 </div>
 
                 <div>
-                    <label class="block text-sm font-semibold text-slate-700 mb-1">Amount (₹) *</label>
+                    <label class="block text-sm font-semibold text-slate-700 mb-1">Total Amount (कुल राशि ₹) *</label>
                     <input type="number" step="0.01" name="amount" x-model="amount" @input="syncAmountsOnTotalChange()"
                            {{ $canOverride ? '' : 'readonly' }}
                            class="w-full rounded-xl border-slate-300 font-bold {{ $canOverride ? '' : 'bg-slate-100' }}" />
@@ -304,18 +295,18 @@
                     </div>
                 </div>
 
-                <div x-show="paymentMode !== 'credit'" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div x-show="paymentMode !== 'credit'" class="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
                     <div x-show="paymentMode === 'cash' || paymentMode === 'split'">
                         <label class="block text-xs font-semibold text-slate-700 mb-1">Cash Paid (नकद प्राप्त ₹)</label>
-                        <input type="number" step="0.01" name="cash_amount" x-model="cashAmount" :max="amount" min="0"
+                        <input type="number" step="0.01" name="cash_amount" x-model="cashAmount" @input="manualPaidTouched = true" :max="amount" min="0"
                                :disabled="previewMeta && previewMeta.is_prepaid"
                                class="w-full rounded-xl border-slate-300 font-bold text-sm bg-white" />
                         <x-input-error :messages="$errors->get('cash_amount')" class="mt-1" />
                     </div>
 
                     <div x-show="paymentMode === 'online' || paymentMode === 'split'">
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Online / UPI Paid (ऑनलाइन प्राप्त ₹)</label>
-                        <input type="number" step="0.01" name="online_amount" x-model="onlineAmount" :max="amount" min="0"
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Online / UPI Paid (ऑनलाइन ₹)</label>
+                        <input type="number" step="0.01" name="online_amount" x-model="onlineAmount" @input="manualPaidTouched = true" :max="amount" min="0"
                                :disabled="previewMeta && previewMeta.is_prepaid"
                                class="w-full rounded-xl border-slate-300 font-bold text-sm bg-white" />
                         <x-input-error :messages="$errors->get('online_amount')" class="mt-1" />
@@ -327,6 +318,12 @@
                                :disabled="previewMeta && previewMeta.is_prepaid"
                                class="w-full rounded-xl border-slate-300 text-sm bg-white" />
                     </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-amber-800 mb-1">Remaining Credit Due (बाकी उधार ₹)</label>
+                        <input type="text" readonly :value="creditBalance.toFixed(2)"
+                               class="w-full rounded-xl border-amber-300 bg-amber-50 font-extrabold text-sm text-amber-900" />
+                    </div>
                 </div>
 
                 <input type="hidden" name="received_amount" :value="totalPaid.toFixed(2)" :disabled="previewMeta && previewMeta.is_prepaid" />
@@ -335,13 +332,14 @@
                 <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border px-3.5 py-2.5 text-xs"
                      :class="splitExceeded ? 'border-red-400 bg-red-50 text-red-700' : 'border-slate-200 text-slate-700'">
                     <div class="flex flex-wrap gap-3">
+                        <span>Total: <strong x-text="`₹${Number(amount || 0).toFixed(2)}`"></strong></span>
                         <span>Cash: <strong class="text-emerald-700" x-text="`₹${Number(cashAmount || 0).toFixed(2)}`"></strong></span>
                         <span>Online: <strong class="text-blue-700" x-text="`₹${Number(onlineAmount || 0).toFixed(2)}`"></strong></span>
                         <span>Total Paid: <strong class="text-navy-800" x-text="`₹${totalPaid.toFixed(2)}`"></strong></span>
                     </div>
                     <div>
                         <template x-if="splitExceeded">
-                            <span class="font-extrabold text-red-700">⛔ Cash + Online exceeds DO Amount!</span>
+                            <span class="font-extrabold text-red-700">⛔ Cash + Online exceeds Total Amount!</span>
                         </template>
                         <template x-if="!splitExceeded">
                             <span>Balance on Credit (उधार शेष):
@@ -352,6 +350,7 @@
                     </div>
                 </div>
                 <x-input-error :messages="$errors->get('received_amount')" class="mt-1" />
+                <x-input-error :messages="$errors->get('payment_mode')" class="mt-1" />
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -384,13 +383,16 @@
                 </div>
             </div>
 
-            <div class="flex justify-end gap-3 pt-2">
-                <a href="{{ route('dos.index') }}" class="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold">{{ __('app.cancel') }}</a>
-                <button type="submit" :disabled="submitting || splitExceeded || (previewMeta && previewMeta.prepaid_exhausted)"
-                        class="px-7 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold shadow-md">
-                    <span x-show="!submitting">Save &amp; Print Receipt / रसीद बनाएं</span>
-                    <span x-show="submitting" style="display: none;">Saving...</span>
-                </button>
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <p class="text-[11px] text-slate-500">Tip: Pressing <strong>Enter</strong> moves between fields without submitting. Press <strong>F3</strong> or click Save to create DO.</p>
+                <div class="flex gap-3">
+                    <a href="{{ route('dos.index') }}" class="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold">{{ __('app.cancel') }}</a>
+                    <button type="submit" :disabled="submitting || splitExceeded || ownerCreditBlocked || (previewMeta && previewMeta.prepaid_exhausted)"
+                            class="px-7 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold shadow-md">
+                        <span x-show="!submitting">Save &amp; Print Receipt (F3)</span>
+                        <span x-show="submitting" style="display: none;">Saving...</span>
+                    </button>
+                </div>
             </div>
         </form>
 
@@ -431,7 +433,7 @@
                     <div>
                         <div class="flex items-center justify-between mb-1">
                             <label class="block text-xs font-semibold text-slate-700">Owner (मालिक)</label>
-                            <button type="button" @click="openOwnerModal('vehicle')" class="text-[11px] font-bold text-blue-600 hover:underline">+ Add Owner</button>
+                            <button type="button" @click="openOwnerModal()" class="text-[11px] font-bold text-blue-600 hover:underline">+ Add Owner</button>
                         </div>
                         <select x-model="newVehicle.owner_id" class="w-full rounded-xl border-slate-300 text-sm">
                             <option value="">-- Select Owner --</option>
@@ -450,7 +452,11 @@
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 mb-1">Mobile (10 Digits)</label>
-                        <input type="text" x-model="newVehicle.mobile" maxlength="10" class="w-full rounded-xl border-slate-300 text-sm" />
+                        <input type="text" x-model="newVehicle.mobile"
+                               inputmode="numeric" maxlength="10"
+                               @input="newVehicle.mobile = newVehicle.mobile.replace(/\D/g, '').slice(0, 10)"
+                               placeholder="10 digit mobile"
+                               class="w-full rounded-xl border-slate-300 text-sm" />
                     </div>
                 </div>
 
@@ -480,8 +486,9 @@
                 highlightedIndex: 0,
                 loadingSearch: false,
                 selectedId: @json((string) old('vehicle_id', $selectedVehicle?->id ?? '')),
+                changingVehicle: false,
+                vehicleSelectError: '',
                 selectedOwnerId: @json((string) old('owner_id', $selectedVehicle?->owner_id ?? '')),
-                updateVehicleOwner: @json((bool) old('update_vehicle_owner', false)),
                 driverName: @json((string) old('driver_name', $selectedVehicle?->driver_name ?? '')),
                 partyName: @json((string) old('party_name', '')),
                 doDate: @json((string) old('do_date', now()->toDateString())),
@@ -490,20 +497,23 @@
                 amount: @json((float) old('amount', 0)),
                 cashAmount: @json((string) old('cash_amount', '0')),
                 onlineAmount: @json((string) old('online_amount', '0')),
+                manualPaidTouched: @json(old('cash_amount') !== null || old('online_amount') !== null),
                 computedAmount: 0,
                 hint: '',
                 previewMeta: null,
                 vehicleInfo: null,
                 submitting: false,
                 ownerModalOpen: false,
-                ownerTarget: 'do',
                 savingOwner: false,
                 ownerError: '',
-                newOwner: { name: '', mobile: '', address: '' },
+                newOwner: { name: '', mobile: '', credit_limit: '', opening_balance: '0', address: '' },
                 vehicleModalOpen: false,
                 savingVehicle: false,
                 vehicleError: '',
                 newVehicle: { number: '', tyre: 10, type: '', owner_id: '', driver_name: '', mobile: '', allow_non_standard_number: false },
+                get selectedVehicleObj() {
+                    return this.vehicles.find(v => String(v.id) === String(this.selectedId)) || null;
+                },
                 get totalPaid() {
                     return Math.round((Number(this.cashAmount || 0) + Number(this.onlineAmount || 0)) * 100) / 100;
                 },
@@ -514,8 +524,43 @@
                     if (this.previewMeta && this.previewMeta.is_prepaid) return false;
                     return this.totalPaid > Number(this.amount || 0) + 0.001;
                 },
+                get ownerCreditBlocked() {
+                    if (!this.vehicleInfo || !this.vehicleInfo.owner_credit_limit || this.vehicleInfo.owner_outstanding === null) return false;
+                    if (this.previewMeta && this.previewMeta.is_prepaid) return false;
+                    if (this.creditBalance <= 0) return false;
+                    return (Number(this.vehicleInfo.owner_outstanding) + this.creditBalance) > Number(this.vehicleInfo.owner_credit_limit) + 0.001;
+                },
+                handleFormEnter(e) {
+                    const tag = (e.target.tagName || '').toUpperCase();
+                    if (tag === 'TEXTAREA' || e.target.type === 'submit' || tag === 'BUTTON' || e.target.dataset.allowEnter) {
+                        return;
+                    }
+                    e.preventDefault();
+                },
+                triggerSave() {
+                    if (this.submitting || this.splitExceeded || this.ownerCreditBlocked || (this.previewMeta && this.previewMeta.prepaid_exhausted)) {
+                        return;
+                    }
+                    this.$refs.doForm.requestSubmit();
+                },
+                onFormSubmit(e) {
+                    this.vehicleSelectError = '';
+                    if (!this.selectedId) {
+                        e.preventDefault();
+                        this.vehicleSelectError = 'Please search and select a vehicle before saving.';
+                        this.changingVehicle = true;
+                        this.$nextTick(() => this.$refs.vehicleSearchInput?.focus());
+                        return;
+                    }
+                    if (this.splitExceeded || this.ownerCreditBlocked) {
+                        e.preventDefault();
+                        return;
+                    }
+                    this.submitting = true;
+                },
                 setPaymentPreset(mode) {
                     const total = Number(this.amount || 0);
+                    this.manualPaidTouched = false;
                     if (mode === 'cash') {
                         this.cashAmount = total;
                         this.onlineAmount = 0;
@@ -533,6 +578,9 @@
                 },
                 syncAmountsOnTotalChange() {
                     const total = Number(this.amount || 0);
+                    if (this.manualPaidTouched) {
+                        return;
+                    }
                     if (this.paymentMode === 'cash') {
                         this.cashAmount = total;
                         this.onlineAmount = 0;
@@ -563,7 +611,7 @@
 
                     if (q.length < 2) {
                         this.remoteResults = null;
-                        this.dropdownOpen = false;
+                        this.dropdownOpen = q.length > 0;
                         return;
                     }
 
@@ -578,27 +626,26 @@
                         this.loadingSearch = false;
                     }
                 },
-                onVehicleSelectChange() {
-                    const v = this.vehicles.find(x => String(x.id) === String(this.selectedId));
-                    if (v) {
-                        this.search = `${v.code} — ${v.number}`;
-                        this.selectedOwnerId = v.owner_id ? String(v.owner_id) : '';
-                        this.updateVehicleOwner = !v.owner_id;
-                        this.driverName = v.driver_name || '';
-                    }
-                    this.refreshPreview();
+                startChangeVehicle() {
+                    this.changingVehicle = true;
+                    this.search = '';
+                    this.remoteResults = null;
+                    this.dropdownOpen = true;
+                    this.$nextTick(() => this.$refs.vehicleSearchInput?.focus());
                 },
                 selectVehicle(v) {
                     if (!this.vehicles.some(x => String(x.id) === String(v.id))) {
                         this.vehicles.push(v);
                     }
                     this.selectedId = String(v.id);
+                    this.changingVehicle = false;
+                    this.vehicleSelectError = '';
                     this.selectedOwnerId = v.owner_id ? String(v.owner_id) : '';
-                    this.updateVehicleOwner = !v.owner_id;
                     this.driverName = v.driver_name || '';
                     this.search = `${v.code} — ${v.number}`;
                     this.dropdownOpen = false;
                     this.remoteResults = null;
+                    this.manualPaidTouched = false;
                     this.refreshPreview();
                 },
                 clearSearch() {
@@ -617,16 +664,19 @@
                         this.selectVehicle(list[this.highlightedIndex]);
                     }
                 },
-                openOwnerModal(target = 'do') {
-                    this.ownerTarget = target;
+                openOwnerModal() {
                     this.ownerError = '';
-                    this.newOwner = { name: '', mobile: '', address: '' };
+                    this.newOwner = { name: '', mobile: '', credit_limit: '', opening_balance: '0', address: '' };
                     this.ownerModalOpen = true;
                 },
                 async saveQuickOwner() {
                     this.ownerError = '';
                     if (!this.newOwner.name.trim()) {
                         this.ownerError = 'Owner name is required.';
+                        return;
+                    }
+                    if (this.newOwner.mobile && !/^\d{10}$/.test(this.newOwner.mobile)) {
+                        this.ownerError = 'Mobile number must be exactly 10 digits.';
                         return;
                     }
                     this.savingOwner = true;
@@ -638,7 +688,11 @@
                                 'Accept': 'application/json',
                                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                             },
-                            body: JSON.stringify(this.newOwner),
+                            body: JSON.stringify({
+                                ...this.newOwner,
+                                credit_limit: this.newOwner.credit_limit === '' ? null : this.newOwner.credit_limit,
+                                opening_balance: this.newOwner.opening_balance === '' ? 0 : this.newOwner.opening_balance,
+                            }),
                         });
                         const data = await res.json();
                         if (!res.ok) {
@@ -649,11 +703,7 @@
                             this.owners.push(data.owner);
                             this.owners.sort((a, b) => a.name.localeCompare(b.name));
                         }
-                        if (this.ownerTarget === 'vehicle') {
-                            this.newVehicle.owner_id = String(data.owner.id);
-                        } else {
-                            this.selectedOwnerId = String(data.owner.id);
-                        }
+                        this.newVehicle.owner_id = String(data.owner.id);
                         this.ownerModalOpen = false;
                     } finally {
                         this.savingOwner = false;
@@ -669,7 +719,7 @@
                         number: cleaned,
                         tyre: 10,
                         type: '',
-                        owner_id: this.selectedOwnerId || '',
+                        owner_id: '',
                         driver_name: '',
                         mobile: '',
                         allow_non_standard_number: false,
@@ -680,6 +730,10 @@
                     this.vehicleError = '';
                     if (!this.newVehicle.number.trim()) {
                         this.vehicleError = 'Vehicle number is required.';
+                        return;
+                    }
+                    if (this.newVehicle.mobile && !/^\d{10}$/.test(this.newVehicle.mobile)) {
+                        this.vehicleError = 'Mobile number must be exactly 10 digits.';
                         return;
                     }
                     this.savingVehicle = true;
@@ -718,9 +772,7 @@
                     this.hint = data.hint;
                     this.previewMeta = data;
                     this.vehicleInfo = data.vehicle;
-                    if (!this.selectedOwnerId && data.vehicle?.owner_id) {
-                        this.selectedOwnerId = String(data.vehicle.owner_id);
-                    }
+                    this.selectedOwnerId = data.vehicle?.owner_id ? String(data.vehicle.owner_id) : '';
                     if (!this.driverName && data.vehicle?.driver_name) {
                         this.driverName = data.vehicle.driver_name;
                     }
@@ -738,9 +790,7 @@
                         const match = this.vehicles.find(v => String(v.id) === String(this.selectedId));
                         if (match) {
                             this.search = `${match.code} — ${match.number}`;
-                            if (!this.selectedOwnerId && match.owner_id) {
-                                this.selectedOwnerId = String(match.owner_id);
-                            }
+                            this.selectedOwnerId = match.owner_id ? String(match.owner_id) : '';
                         }
                         this.refreshPreview();
                     }

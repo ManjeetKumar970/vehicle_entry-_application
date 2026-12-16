@@ -14,7 +14,11 @@
                 </div>
                 <p class="text-sm text-slate-600">
                     Mobile: <strong>{{ $owner->mobile ?: '-' }}</strong> &bull;
-                    Address: <strong>{{ $owner->address ?: '-' }}</strong>
+                    Address: <strong>{{ $owner->address ?: '-' }}</strong> &bull;
+                    Opening Balance: <strong>{{ \App\Support\MoneyHelper::formatInr((float) $owner->opening_balance) }}</strong>
+                    @if ($owner->credit_limit !== null)
+                        &bull; Credit Limit: <strong>{{ \App\Support\MoneyHelper::formatInr((float) $owner->credit_limit) }}</strong>
+                    @endif
                 </p>
                 @if ($owner->note)
                     <p class="text-xs text-slate-500">{{ $owner->note }}</p>
@@ -33,6 +37,10 @@
                 </div>
 
                 <div class="flex flex-wrap gap-2">
+                    @can('payments.add')
+                        <a href="{{ route('payments.create', ['owner_id' => $owner->id]) }}"
+                           class="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold shadow">+ Record Owner Payment</a>
+                    @endcan
                     @can('ledger.view')
                         <a href="{{ route('ledger.owner.show', [$owner, 'date_from' => $dateFrom, 'date_to' => $dateTo]) }}"
                            class="px-4 py-2 rounded-xl bg-navy-800 text-white text-xs font-bold shadow">📒 Full Owner Khata</a>

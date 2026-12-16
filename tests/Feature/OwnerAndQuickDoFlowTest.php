@@ -61,22 +61,37 @@ test('operator can quick-add owner and vehicle and fetch vehicle with owner by n
     expect($searchResponse->json('0.owner_id'))->toBe($ownerId);
     expect($searchResponse->json('0.owner_name'))->toBe('Mahesh Transport');
 
-    // 4. Create a second owner and assign via DO creation with update_vehicle_owner = 1
-    $newOwner = Owner::create(['name' => 'Suresh Fleet', 'mobile' => '9988776655']);
-
+    // 4. Vehicle already has an owner => DO keeps vehicle's locked owner; unassigned vehicle can be assigned an owner
     $this->actingAs($operator)->post(route('dos.store'), [
         'vehicle_id' => $vehicleId,
-        'owner_id' => $newOwner->id,
-        'update_vehicle_owner' => 1,
         'do_date' => '2026-12-10',
         'do_time' => '10:30',
         'payment_mode' => 'credit',
     ])->assertRedirect();
 
     $do = DeliveryOrder::query()->latest('id')->firstOrFail();
-    expect($do->owner_id)->toBe($newOwner->id);
-    expect($do->owner_name)->toBe('Suresh Fleet');
-    expect(Vehicle::findOrFail($vehicleId)->owner_id)->toBe($newOwner->id);
+    expect($do->owner_id)->toBe($ownerId);
+    expect($do->owner_name)->toBe('Mahesh Transport');
+
+    $unassignedVehicle = Vehicle::create([
+        'code' => 'PK0099',
+        'number' => 'BR01AB9999',
+        'tyre' => 10,
+        'status' => 'active',
+    ]);
+    $newOwner = Owner::create(['name' => 'Suresh Fleet', 'mobile' => '9988776655']);
+
+    $this->actingAs($operator)->post(route('dos.store'), [
+        'vehicle_id' => $unassignedVehicle->id,
+        'owner_id' => $newOwner->id,
+        'do_date' => '2026-12-10',
+        'do_time' => '11:00',
+        'payment_mode' => 'credit',
+    ])->assertRedirect();
+
+    $do2 = DeliveryOrder::query()->latest('id')->firstOrFail();
+    expect($do2->owner_id)->toBe($newOwner->id);
+    expect($unassignedVehicle->refresh()->owner_id)->toBe($newOwner->id);
 });
 
 test('owner consolidated report and owner khata aggregate multiple vehicles of the same owner', function () {

@@ -11,6 +11,7 @@
         .box { border: 1px solid #334155; padding: 16px; }
         .header { text-align: center; border-bottom: 2px solid #142d4e; padding-bottom: 8px; margin-bottom: 12px; }
         .title { font-size: 16px; font-weight: bold; color: #142d4e; }
+        .sub { font-size: 11px; color: #475569; }
         .badge { display: inline-block; background: #142d4e; color: #fff; padding: 3px 12px; margin-top: 6px; font-weight: bold; }
         table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
         td, th { padding: 4px 6px; text-align: left; }
@@ -24,16 +25,19 @@
 <div class="box">
     <div class="header">
         <div class="title">{{ $settings['company_name'] ?? 'M/s P.K. CONSTRUCTION' }}</div>
-        <div>{{ $settings['company_address'] ?? '' }}</div>
+        <div class="sub">{{ $settings['company_address'] ?? '' }}</div>
+        @if (!empty($settings['company_gstin']))
+            <div class="sub">GSTIN: {{ $settings['company_gstin'] }}</div>
+        @endif
         <div class="badge">DELIVERY ORDER (डिलीवरी ऑर्डर)</div>
     </div>
 
     <table>
         <tr><td><strong>DO No:</strong> {{ $do->do_no }}</td><td class="right"><strong>Date:</strong> {{ $do->do_date->format('d-m-Y') }} {{ substr((string)$do->do_time, 0, 5) }}</td></tr>
         <tr><td><strong>Vehicle Code:</strong> {{ $do->vehicle_code }}</td><td class="right"><strong>Vehicle No:</strong> {{ $do->vehicle_number }}</td></tr>
-        <tr><td><strong>Tyre / Type:</strong> {{ $do->tyre }}T {{ $do->vehicle_type ? "({$do->vehicle_type})" : '' }}</td><td class="right"><strong>Trip / Load:</strong> Trip #{{ $do->trip_no }} (R{{ $do->rotation_no }} / {{ strtoupper($do->load_class->value) }})</td></tr>
+        <tr><td><strong>Tyre / Type:</strong> {{ $do->tyre }}T {{ $do->vehicle_type ? "({$do->vehicle_type})" : '' }}</td><td class="right"><strong>Trip:</strong> {{ $do->tripLabel() }} (Total #{{ $do->trip_no }} / R{{ $do->rotation_no }})</td></tr>
         <tr><td><strong>Owner:</strong> {{ $do->owner_name ?: '-' }}</td><td class="right"><strong>Driver:</strong> {{ $do->driver_name ?: '-' }} {{ $do->mobile ? "({$do->mobile})" : '' }}</td></tr>
-        <tr><td><strong>Loading Place:</strong> {{ $do->loading_place ?: '-' }}</td><td class="right"><strong>Material:</strong> {{ $do->material ?: '-' }}</td></tr>
+        <tr><td><strong>Loading Place:</strong> {{ $do->loading_place ?: '-' }}</td><td class="right"><strong>Material:</strong> {{ $do->material ?: '-' }} {{ $do->quantity ? "({$do->quantity} {$do->unit})" : '' }}</td></tr>
     </table>
 
     <table class="totals">
@@ -50,17 +54,28 @@
                 <tr><td>Online / UPI Received{{ $do->online_reference ? " ({$do->online_reference})" : '' }}</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->online_amount) }}</td></tr>
             @endif
             <tr><td>Total Paid on DO</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->received_amount) }}</td></tr>
+            @if ($do->allocatedAmount() > 0)
+                <tr><td>Allocated via Payments</td><td class="right">{{ \App\Support\MoneyHelper::formatInr($do->allocatedAmount()) }}</td></tr>
+            @endif
             <tr><td>Balance Due</td><td class="right"><strong>{{ \App\Support\MoneyHelper::formatInr($do->outstanding()) }}</strong></td></tr>
         @endif
     </table>
 
+    @if ($do->note)
+        <p class="sub"><strong>Note:</strong> {{ $do->note }}</p>
+    @endif
+
     <table class="sig">
         <tr>
-            <td>Driver Signature</td>
+            <td>Driver Signature (ड्राइवर हस्ताक्षर)</td>
             <td style="border:none; width:10%;"></td>
-            <td>Authorised Signatory</td>
+            <td>Authorised Signatory (अधिकृत हस्ताक्षर)</td>
         </tr>
     </table>
+
+    @if (!empty($settings['receipt_footer']))
+        <div class="sub" style="text-align: center; margin-top: 12px;">{{ $settings['receipt_footer'] }}</div>
+    @endif
 </div>
 </body>
 </html>

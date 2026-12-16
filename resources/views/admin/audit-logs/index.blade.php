@@ -28,9 +28,13 @@
                     @endforeach
                 </select>
 
-                <input type="date" name="date_from" value="{{ $dateFrom }}" class="rounded-xl border-slate-300 text-sm" />
+                <div class="flex gap-1">
+                    <input type="date" name="date_from" value="{{ $dateFrom }}" title="From Date" class="rounded-xl border-slate-300 text-sm flex-1" />
+                    <input type="time" name="time_from" value="{{ $timeFrom }}" title="From Time" class="rounded-xl border-slate-300 text-sm" />
+                </div>
                 <div class="flex gap-2">
-                    <input type="date" name="date_to" value="{{ $dateTo }}" class="rounded-xl border-slate-300 text-sm flex-1" />
+                    <input type="date" name="date_to" value="{{ $dateTo }}" title="To Date" class="rounded-xl border-slate-300 text-sm flex-1" />
+                    <input type="time" name="time_to" value="{{ $timeTo }}" title="To Time" class="rounded-xl border-slate-300 text-sm" />
                     <button type="submit" class="px-4 py-2 rounded-xl bg-navy-800 text-white text-sm font-semibold">
                         {{ __('app.filter') }}
                     </button>

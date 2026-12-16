@@ -30,9 +30,14 @@ class DeliveryOrderController extends Controller
 
         $search = trim((string) $request->input('search'));
         $dateFrom = $request->input('date_from');
+        $timeFrom = $request->input('time_from');
         $dateTo = $request->input('date_to');
+        $timeTo = $request->input('time_to');
         $mode = $request->input('mode');
         $status = $request->input('status');
+
+        $fromAt = $dateFrom ? "{$dateFrom} ".($timeFrom ?: '00:00').':00' : null;
+        $toAt = $dateTo ? "{$dateTo} ".($timeTo ?: '23:59').':59' : null;
 
         $deliveryOrders = DeliveryOrder::query()
             ->with(['vehicle', 'owner', 'allocations', 'creator'])
@@ -46,8 +51,10 @@ class DeliveryOrderController extends Controller
                         ->orWhereHas('owner', fn ($oq) => $oq->where('name', 'like', "%{$search}%"));
                 });
             })
-            ->when($dateFrom, fn ($q) => $q->whereDate('do_date', '>=', $dateFrom))
-            ->when($dateTo, fn ($q) => $q->whereDate('do_date', '<=', $dateTo))
+            ->when($fromAt, fn ($q) => $q->where('do_at', '>=', $fromAt))
+            ->when($toAt, fn ($q) => $q->where('do_at', '<=', $toAt))
+            ->when(! $fromAt && $timeFrom, fn ($q) => $q->where('do_time', '>=', "{$timeFrom}:00"))
+            ->when(! $toAt && $timeTo, fn ($q) => $q->where('do_time', '<=', "{$timeTo}:59"))
             ->when($mode, fn ($q) => $q->where('payment_mode', $mode))
             ->when($status, fn ($q) => $q->where('status', $status))
             ->orderByDesc('do_date')
@@ -55,7 +62,7 @@ class DeliveryOrderController extends Controller
             ->paginate(25)
             ->withQueryString();
 
-        return view('dos.index', compact('deliveryOrders', 'search', 'dateFrom', 'dateTo', 'mode', 'status'));
+        return view('dos.index', compact('deliveryOrders', 'search', 'dateFrom', 'timeFrom', 'dateTo', 'timeTo', 'mode', 'status'));
     }
 
     public function create(Request $request): View

@@ -1,7 +1,10 @@
 <x-app-layout title="Edit Vehicle" headerTitle="Edit Vehicle: {{ $vehicle->code }}">
     <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm"
-         x-data="vehicleOwnerForm(@json($owners), @json((string) old('owner_id', $vehicle->owner_id ?? '')))">
-        <form method="POST" action="{{ route('vehicles.update', $vehicle) }}" class="space-y-4">
+         x-data="vehicleOwnerForm()">
+        <form method="POST" action="{{ route('vehicles.update', $vehicle) }}"
+              @keydown.enter="if ($event.target.tagName !== 'TEXTAREA' && $event.target.type !== 'submit' && !$event.target.dataset.allowEnter) $event.preventDefault()"
+              @keydown.window.f3.prevent="$el.requestSubmit()"
+              class="space-y-4">
             @csrf
             @method('PUT')
 
@@ -31,23 +34,74 @@
                 </div>
 
                 <div>
-                    <label class="block text-sm font-semibold text-slate-700 mb-1">Mobile</label>
-                    <input type="text" name="mobile" value="{{ old('mobile', $vehicle->mobile) }}" maxlength="10" class="w-full rounded-xl border-slate-300" />
+                    <label class="block text-sm font-semibold text-slate-700 mb-1">Mobile (10 Digits)</label>
+                    <input type="text" name="mobile" value="{{ old('mobile', $vehicle->mobile) }}"
+                           inputmode="numeric" pattern="\d{10}" minlength="10" maxlength="10"
+                           oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)"
+                           title="Enter exactly 10 digits"
+                           placeholder="10 digit mobile"
+                           class="w-full rounded-xl border-slate-300" />
+                    <x-input-error :messages="$errors->get('mobile')" class="mt-1" />
                 </div>
 
-                <div>
+                {{-- Searchable Owner Selector + Quick Add Owner --}}
+                <div class="relative" @click.away="ownerDropdownOpen = false">
                     <div class="flex items-center justify-between mb-1">
                         <label class="block text-sm font-semibold text-slate-700">Fleet Owner (मालिक)</label>
-                        <button type="button" @click="openOwnerModal()"
+                        <button type="button" @click="openOwnerModal(ownerSearch)"
                                 class="text-xs font-bold text-blue-600 hover:underline">+ Add New Owner</button>
                     </div>
-                    <select name="owner_id" x-model="selectedOwnerId" class="w-full rounded-xl border-slate-300 text-sm">
-                        <option value="">-- Select Owner (Optional) --</option>
-                        <template x-for="o in owners" :key="o.id">
-                            <option :value="String(o.id)" x-text="o.mobile ? `${o.name} (${o.mobile})` : o.name"></option>
-                        </template>
-                    </select>
+                    <input type="hidden" name="owner_id" x-model="selectedOwnerId" />
+
+                    <div class="relative flex items-center">
+                        <input type="text"
+                               data-allow-enter="1"
+                               x-model="ownerSearch"
+                               @focus="ownerDropdownOpen = true"
+                               @input="ownerDropdownOpen = true; highlightedOwner = 0; if (!ownerSearch.trim()) selectedOwnerId = ''"
+                               @keydown.arrow-down.prevent="moveOwnerHighlight(1)"
+                               @keydown.arrow-up.prevent="moveOwnerHighlight(-1)"
+                               @keydown.enter.prevent="selectHighlightedOwner()"
+                               @keydown.escape="ownerDropdownOpen = false"
+                               placeholder="Search owner by name or mobile..."
+                               autocomplete="off"
+                               class="w-full rounded-xl border-slate-300 text-sm pr-14" />
+                        <button type="button"
+                                x-show="ownerSearch.length > 0 || selectedOwnerId"
+                                @click="clearOwner()"
+                                title="Clear Owner"
+                                class="absolute right-7 text-slate-400 hover:text-slate-700 px-1.5 text-xs font-bold">✕</button>
+                        <button type="button"
+                                @click="ownerDropdownOpen = !ownerDropdownOpen"
+                                title="Show all owners"
+                                class="absolute right-2 text-slate-500 hover:text-navy-800 px-1 text-xs font-bold">▾</button>
+                    </div>
                     <x-input-error :messages="$errors->get('owner_id')" class="mt-1" />
+
+                    <div x-show="ownerDropdownOpen"
+                         x-transition
+                         class="absolute left-0 right-0 z-30 mt-1 bg-white rounded-xl border border-slate-300 shadow-xl max-h-60 overflow-y-auto divide-y divide-slate-100"
+                         style="display: none;">
+                        <template x-for="(o, idx) in filteredOwners" :key="o.id">
+                            <button type="button"
+                                    @click="selectOwner(o)"
+                                    :class="idx === highlightedOwner ? 'bg-blue-50' : 'hover:bg-slate-50'"
+                                    class="w-full text-left px-3 py-2 text-xs flex items-center justify-between">
+                                <div>
+                                    <div class="font-bold text-navy-800" x-text="o.name"></div>
+                                    <div class="text-slate-500" x-text="o.mobile || 'No mobile'"></div>
+                                </div>
+                                <span class="text-blue-600 font-bold">Select →</span>
+                            </button>
+                        </template>
+                        <div x-show="filteredOwners.length === 0" class="p-3 text-center text-xs text-slate-500 space-y-2">
+                            <div>No owner found matching "<span class="font-bold" x-text="ownerSearch"></span>".</div>
+                            <button type="button" @click="openOwnerModal(ownerSearch)"
+                                    class="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold text-xs">
+                                + Add "<span x-text="ownerSearch.trim()"></span>"
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <div>
@@ -57,12 +111,12 @@
 
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-1">Credit Limit (₹)</label>
-                    <input type="number" step="0.01" name="credit_limit" value="{{ old('credit_limit', $vehicle->credit_limit) }}" class="w-full rounded-xl border-slate-300" />
+                    <input type="number" step="0.01" min="0" name="credit_limit" value="{{ old('credit_limit', $vehicle->credit_limit) }}" class="w-full rounded-xl border-slate-300" />
                 </div>
 
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-1">Opening Balance (₹)</label>
-                    <input type="number" step="0.01" name="opening_balance" value="{{ old('opening_balance', $vehicle->opening_balance) }}" class="w-full rounded-xl border-slate-300" />
+                    <input type="number" step="0.01" min="0" name="opening_balance" value="{{ old('opening_balance', $vehicle->opening_balance) }}" class="w-full rounded-xl border-slate-300" />
                 </div>
 
                 <div>
@@ -124,7 +178,7 @@
 
             <div class="flex justify-end gap-3 pt-2">
                 <a href="{{ route('vehicles.show', $vehicle) }}" class="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold">{{ __('app.cancel') }}</a>
-                <button type="submit" class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow">Update Vehicle</button>
+                <button type="submit" class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow">Update Vehicle (F3)</button>
             </div>
         </form>
 
@@ -132,23 +186,72 @@
     </div>
 
     <script>
-        function vehicleOwnerForm(initialOwners, initialOwnerId) {
+        function vehicleOwnerForm() {
+            const initialOwners = @json($owners);
+            const initialOwnerId = @json((string) old('owner_id', $vehicle->owner_id ?? ''));
+            const matched = initialOwners.find(o => String(o.id) === initialOwnerId);
+
             return {
                 owners: initialOwners,
                 selectedOwnerId: initialOwnerId,
+                ownerSearch: matched ? (matched.mobile ? `${matched.name} (${matched.mobile})` : matched.name) : '',
+                ownerDropdownOpen: false,
+                highlightedOwner: 0,
                 ownerModalOpen: false,
                 savingOwner: false,
                 ownerError: '',
-                newOwner: { name: '', mobile: '', address: '' },
-                openOwnerModal() {
+                newOwner: { name: '', mobile: '', credit_limit: '', opening_balance: '0', address: '' },
+                get filteredOwners() {
+                    const q = this.ownerSearch.trim().toLowerCase();
+                    if (!q || (this.selectedOwnerId && this.owners.some(o => String(o.id) === String(this.selectedOwnerId) && q.startsWith(o.name.toLowerCase())))) {
+                        return this.owners;
+                    }
+                    return this.owners.filter(o =>
+                        (o.name || '').toLowerCase().includes(q) ||
+                        (o.mobile || '').toLowerCase().includes(q)
+                    );
+                },
+                selectOwner(o) {
+                    this.selectedOwnerId = String(o.id);
+                    this.ownerSearch = o.mobile ? `${o.name} (${o.mobile})` : o.name;
+                    this.ownerDropdownOpen = false;
+                },
+                clearOwner() {
+                    this.selectedOwnerId = '';
+                    this.ownerSearch = '';
+                    this.ownerDropdownOpen = false;
+                },
+                moveOwnerHighlight(step) {
+                    const list = this.filteredOwners;
+                    if (!this.ownerDropdownOpen || list.length === 0) return;
+                    this.highlightedOwner = (this.highlightedOwner + step + list.length) % list.length;
+                },
+                selectHighlightedOwner() {
+                    const list = this.filteredOwners;
+                    if (this.ownerDropdownOpen && list[this.highlightedOwner]) {
+                        this.selectOwner(list[this.highlightedOwner]);
+                    }
+                },
+                openOwnerModal(prefillName = '') {
+                    this.ownerDropdownOpen = false;
                     this.ownerError = '';
-                    this.newOwner = { name: '', mobile: '', address: '' };
+                    this.newOwner = {
+                        name: this.selectedOwnerId ? '' : String(prefillName || '').trim(),
+                        mobile: '',
+                        credit_limit: '',
+                        opening_balance: '0',
+                        address: '',
+                    };
                     this.ownerModalOpen = true;
                 },
                 async saveQuickOwner() {
                     this.ownerError = '';
                     if (!this.newOwner.name.trim()) {
                         this.ownerError = 'Owner name is required.';
+                        return;
+                    }
+                    if (this.newOwner.mobile && !/^\d{10}$/.test(this.newOwner.mobile)) {
+                        this.ownerError = 'Mobile number must be exactly 10 digits.';
                         return;
                     }
                     this.savingOwner = true;
@@ -160,7 +263,11 @@
                                 'Accept': 'application/json',
                                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                             },
-                            body: JSON.stringify(this.newOwner),
+                            body: JSON.stringify({
+                                ...this.newOwner,
+                                credit_limit: this.newOwner.credit_limit === '' ? null : this.newOwner.credit_limit,
+                                opening_balance: this.newOwner.opening_balance === '' ? 0 : this.newOwner.opening_balance,
+                            }),
                         });
                         const data = await res.json();
                         if (!res.ok) {
@@ -171,7 +278,7 @@
                             this.owners.push(data.owner);
                             this.owners.sort((a, b) => a.name.localeCompare(b.name));
                         }
-                        this.selectedOwnerId = String(data.owner.id);
+                        this.selectOwner(data.owner);
                         this.ownerModalOpen = false;
                     } finally {
                         this.savingOwner = false;

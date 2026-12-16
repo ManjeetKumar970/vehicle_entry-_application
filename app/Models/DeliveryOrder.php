@@ -151,4 +151,24 @@ class DeliveryOrder extends Model
 
         return max(0.00, round($outstanding, 2));
     }
+
+    public function tripLabel(): string
+    {
+        return self::formatOrdinalTrip(max(1, (int) ($this->load_sequence ?: $this->trip_no ?: 1)));
+    }
+
+    public static function formatOrdinalTrip(int $number): string
+    {
+        $n = max(1, $number);
+        $mod100 = $n % 100;
+        $suffix = match (true) {
+            $mod100 >= 11 && $mod100 <= 13 => 'th',
+            $n % 10 === 1 => 'st',
+            $n % 10 === 2 => 'nd',
+            $n % 10 === 3 => 'rd',
+            default => 'th',
+        };
+
+        return "{$n}{$suffix} Trip";
+    }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Payments\StorePaymentRequest;
+use App\Models\Owner;
 use App\Models\Payment;
 use App\Models\Setting;
 use App\Models\Vehicle;
@@ -26,13 +27,18 @@ class PaymentController extends Controller
 
         $search = trim((string) $request->input('search'));
         $vehicleId = $request->input('vehicle_id');
+        $ownerId = $request->input('owner_id');
         $dateFrom = $request->input('date_from');
         $dateTo = $request->input('date_to');
 
         $payments = Payment::query()
-            ->with(['vehicle', 'allocations.deliveryOrder', 'creator'])
+            ->with(['vehicle.owner', 'owner', 'allocations.deliveryOrder', 'creator'])
             ->when($search !== '', fn ($q) => $q->where('receipt_no', 'like', "%{$search}%")->orWhere('reference', 'like', "%{$search}%"))
             ->when($vehicleId, fn ($q) => $q->where('vehicle_id', (int) $vehicleId))
+            ->when($ownerId, function ($q) use ($ownerId): void {
+                $oid = (int) $ownerId;
+                $q->where(fn ($sub) => $sub->where('owner_id', $oid)->orWhereHas('vehicle', fn ($vq) => $vq->where('owner_id', $oid)));
+            })
             ->when($dateFrom, fn ($q) => $q->whereDate('pay_date', '>=', $dateFrom))
             ->when($dateTo, fn ($q) => $q->whereDate('pay_date', '<=', $dateTo))
             ->orderByDesc('pay_date')
@@ -40,19 +46,28 @@ class PaymentController extends Controller
             ->paginate(25)
             ->withQueryString();
 
-        $vehicles = Vehicle::query()->orderBy('code')->get(['id', 'code', 'number', 'owner_name']);
+        $vehicles = Vehicle::query()->orderBy('code')->get(['id', 'code', 'number', 'owner_id', 'owner_name']);
+        $owners = Owner::query()->orderBy('name')->get(['id', 'name', 'mobile']);
 
-        return view('payments.index', compact('payments', 'vehicles', 'search', 'vehicleId', 'dateFrom', 'dateTo'));
+        return view('payments.index', compact('payments', 'vehicles', 'owners', 'search', 'vehicleId', 'ownerId', 'dateFrom', 'dateTo'));
     }
 
     public function create(Request $request): View
     {
         Gate::authorize('create', Payment::class);
 
-        $vehicles = Vehicle::query()->orderBy('code')->get(['id', 'code', 'number', 'owner_name']);
+        $vehicles = Vehicle::query()
+            ->with('owner:id,name,mobile')
+            ->orderBy('code')
+            ->get(['id', 'code', 'number', 'tyre', 'owner_id', 'owner_name']);
+        $owners = Owner::query()
+            ->withCount('vehicles')
+            ->orderBy('name')
+            ->get(['id', 'name', 'mobile', 'opening_balance']);
         $selectedVehicleId = $request->input('vehicle_id');
+        $selectedOwnerId = $request->input('owner_id');
 
-        return view('payments.create', compact('vehicles', 'selectedVehicleId'));
+        return view('payments.create', compact('vehicles', 'owners', 'selectedVehicleId', 'selectedOwnerId'));
     }
 
     public function store(StorePaymentRequest $request): RedirectResponse
@@ -69,9 +84,16 @@ class PaymentController extends Controller
     {
         Gate::authorize('update', $payment);
 
-        $vehicles = Vehicle::query()->orderBy('code')->get(['id', 'code', 'number', 'owner_name']);
+        $vehicles = Vehicle::query()
+            ->with('owner:id,name,mobile')
+            ->orderBy('code')
+            ->get(['id', 'code', 'number', 'tyre', 'owner_id', 'owner_name']);
+        $owners = Owner::query()
+            ->withCount('vehicles')
+            ->orderBy('name')
+            ->get(['id', 'name', 'mobile', 'opening_balance']);
 
-        return view('payments.edit', compact('payment', 'vehicles'));
+        return view('payments.edit', compact('payment', 'vehicles', 'owners'));
     }
 
     public function update(StorePaymentRequest $request, Payment $payment): RedirectResponse
@@ -99,7 +121,7 @@ class PaymentController extends Controller
     {
         Gate::authorize('view', $payment);
 
-        $payment->load(['vehicle', 'allocations.deliveryOrder', 'creator']);
+        $payment->load(['vehicle.owner', 'owner', 'allocations.deliveryOrder', 'creator']);
         $settings = Setting::allAsMap();
 
         return view('payments.receipt', compact('payment', 'settings'));
@@ -109,7 +131,7 @@ class PaymentController extends Controller
     {
         Gate::authorize('view', $payment);
 
-        $payment->load(['vehicle', 'allocations.deliveryOrder', 'creator']);
+        $payment->load(['vehicle.owner', 'owner', 'allocations.deliveryOrder', 'creator']);
         $settings = Setting::allAsMap();
 
         return Pdf::loadView('payments.pdf', compact('payment', 'settings'))

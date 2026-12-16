@@ -20,7 +20,9 @@ class Payment extends Model
         'receipt_no',
         'pay_date',
         'vehicle_id',
+        'owner_id',
         'amount',
+        'discount_amount',
         'mode',
         'reference',
         'note',
@@ -34,6 +36,7 @@ class Payment extends Model
         return [
             'pay_date' => 'date',
             'amount' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
             'mode' => CollectionMode::class,
             'unallocated_amount' => 'decimal:2',
         ];
@@ -54,6 +57,11 @@ class Payment extends Model
         return $this->belongsTo(Vehicle::class)->withTrashed();
     }
 
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(Owner::class)->withTrashed();
+    }
+
     public function allocations(): HasMany
     {
         return $this->hasMany(PaymentAllocation::class);
@@ -62,5 +70,15 @@ class Payment extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function settledAmount(): float
+    {
+        return round((float) $this->amount + (float) $this->discount_amount, 2);
+    }
+
+    public function isOwnerLevel(): bool
+    {
+        return $this->vehicle_id === null && $this->owner_id !== null;
     }
 }

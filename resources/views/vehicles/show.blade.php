@@ -128,7 +128,7 @@
                             <tr>
                                 <td class="px-4 py-2.5 font-semibold text-blue-700"><a href="{{ route('dos.receipt', $d) }}">{{ $d->do_no }}</a></td>
                                 <td class="px-4 py-2.5">{{ $d->do_date->format('d-m-Y') }} {{ substr((string)$d->do_time, 0, 5) }}</td>
-                                <td class="px-4 py-2.5 uppercase text-xs">Trip #{{ $d->trip_no }} (R{{ $d->rotation_no }} &bull; {{ $d->load_class->value }})</td>
+                                <td class="px-4 py-2.5 text-xs font-semibold">{{ $d->tripLabel() }} (Total #{{ $d->trip_no }} &bull; R{{ $d->rotation_no }})</td>
                                 <td class="px-4 py-2.5 text-xs text-slate-600">{{ $d->hours_since_last_do !== null ? "+{$d->hours_since_last_do}h" : 'Start' }}</td>
                                 <td class="px-4 py-2.5 uppercase text-xs">{{ $d->payment_mode->value }}</td>
                                 <td class="px-4 py-2.5 text-right font-semibold">{{ \App\Support\MoneyHelper::formatInr($d->amount) }}</td>

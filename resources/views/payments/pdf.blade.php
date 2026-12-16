@@ -24,16 +24,22 @@
     </div>
     <p>
         Date: {{ $payment->pay_date->format('d-m-Y') }} |
-        Vehicle: {{ $payment->vehicle?->code }} ({{ $payment->vehicle?->number }}) |
+        Owner: {{ $payment->owner?->name ?? $payment->vehicle?->owner?->name ?? $payment->vehicle?->owner_name ?? '-' }} |
+        Vehicle: {{ $payment->vehicle ? "{$payment->vehicle->code} ({$payment->vehicle->number})" : 'Owner Account (All Vehicles)' }} |
         Mode: {{ $payment->mode->value }}<br>
         <strong>Amount Received: {{ \App\Support\MoneyHelper::formatInr($payment->amount) }}</strong>
+        @if ((float) $payment->discount_amount > 0)
+            | <strong>Discount Allowed: {{ \App\Support\MoneyHelper::formatInr($payment->discount_amount) }}</strong>
+            | <strong>Total Settled: {{ \App\Support\MoneyHelper::formatInr($payment->settledAmount()) }}</strong>
+        @endif
     </p>
     <table>
-        <thead><tr><th>DO No</th><th>DO Date</th><th class="right">Allocated</th></tr></thead>
+        <thead><tr><th>DO No</th><th>Vehicle</th><th>DO Date</th><th class="right">Allocated</th></tr></thead>
         <tbody>
             @foreach ($payment->allocations as $a)
                 <tr>
                     <td>{{ $a->deliveryOrder?->do_no }}</td>
+                    <td>{{ $a->deliveryOrder?->vehicle_number ?? '-' }}</td>
                     <td>{{ $a->deliveryOrder?->do_date?->format('d-m-Y') }}</td>
                     <td class="right">{{ \App\Support\MoneyHelper::formatInr($a->amount) }}</td>
                 </tr>

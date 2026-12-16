@@ -27,7 +27,9 @@ class ReportController extends Controller
         $type = $request->input('type', 'do_register');
         $filters = [
             'date_from' => $request->input('date_from', now()->startOfMonth()->toDateString()),
+            'time_from' => $request->input('time_from'),
             'date_to' => $request->input('date_to', now()->toDateString()),
+            'time_to' => $request->input('time_to'),
             'owner_id' => $request->input('owner_id'),
             'vehicle_id' => $request->input('vehicle_id'),
             'mode' => $request->input('mode'),
@@ -48,13 +50,13 @@ class ReportController extends Controller
 
         $type = $request->input('type', 'do_register');
         $format = $request->input('format', 'xlsx') === 'csv' ? 'csv' : 'xlsx';
-        $filters = $request->only(['date_from', 'date_to', 'owner_id', 'vehicle_id', 'mode', 'search']);
+        $filters = $request->only(['date_from', 'time_from', 'date_to', 'time_to', 'owner_id', 'vehicle_id', 'mode', 'search']);
 
         $report = $this->reports->build($type, $filters, true);
         $filename = "{$type}-".now()->format('Ymd-His').".{$format}";
 
         return Excel::download(
-            new ArrayReportExport($report['headings'], $report['rows'], $report['totals']),
+            new ArrayReportExport($report['headings'], $report['rows'], $report['totals'], $report['opening_summary'] ?? []),
             $filename
         );
     }
@@ -64,7 +66,7 @@ class ReportController extends Controller
         abort_unless($request->user()->can('reports.view'), 403);
 
         $type = $request->input('type', 'do_register');
-        $filters = $request->only(['date_from', 'date_to', 'owner_id', 'vehicle_id', 'mode', 'search']);
+        $filters = $request->only(['date_from', 'time_from', 'date_to', 'time_to', 'owner_id', 'vehicle_id', 'mode', 'search']);
 
         $report = $this->reports->build($type, $filters, true);
         $settings = Setting::allAsMap();

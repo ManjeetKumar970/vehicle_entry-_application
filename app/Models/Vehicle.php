@@ -104,7 +104,7 @@ class Vehicle extends Model
 
     /**
      * Compute current net outstanding balance:
-     * opening_balance + sum(active DO amount - received_amount) - sum(payments).
+     * opening_balance + sum(active DO amount - received_amount) - sum(direct payments + discounts) - sum(owner-level allocations).
      */
     public function currentOutstanding(): float
     {
@@ -113,9 +113,16 @@ class Vehicle extends Model
             ->selectRaw('COALESCE(SUM(amount - received_amount), 0) as net')
             ->value('net');
 
-        $paymentsTotal = (float) $this->payments()->sum('amount');
+        $directPaymentsTotal = (float) $this->payments()
+            ->selectRaw('COALESCE(SUM(amount + discount_amount), 0) as settled')
+            ->value('settled');
 
-        return round((float) $this->opening_balance + $doNetCredit - $paymentsTotal, 2);
+        $ownerAllocatedTotal = (float) PaymentAllocation::query()
+            ->whereHas('deliveryOrder', fn ($q) => $q->where('vehicle_id', $this->id)->where('status', DoStatus::Active->value))
+            ->whereHas('payment', fn ($q) => $q->whereNull('vehicle_id')->whereNull('deleted_at'))
+            ->sum('amount');
+
+        return round((float) $this->opening_balance + $doNetCredit - $directPaymentsTotal - $ownerAllocatedTotal, 2);
     }
 
     public function isPrepaidMode(): bool

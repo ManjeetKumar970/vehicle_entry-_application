@@ -81,12 +81,15 @@ class OwnerController extends Controller
                     'name' => $existing->name,
                     'mobile' => $existing->mobile,
                     'address' => $existing->address,
+                    'credit_limit' => $existing->credit_limit,
+                    'opening_balance' => $existing->opening_balance,
                 ],
             ]);
         }
 
         $owner = Owner::create([
             ...$validated,
+            'opening_balance' => (float) ($validated['opening_balance'] ?? 0),
             'is_active' => true,
             'created_by' => $request->user()->id,
         ]);
@@ -98,6 +101,8 @@ class OwnerController extends Controller
                 'name' => $owner->name,
                 'mobile' => $owner->mobile,
                 'address' => $owner->address,
+                'credit_limit' => $owner->credit_limit,
+                'opening_balance' => $owner->opening_balance,
             ],
         ], 201);
     }

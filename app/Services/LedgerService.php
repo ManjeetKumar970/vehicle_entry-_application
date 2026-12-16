@@ -6,6 +6,7 @@ use App\Enums\DoStatus;
 use App\Models\DeliveryOrder;
 use App\Models\Owner;
 use App\Models\Payment;
+use App\Models\PaymentAllocation;
 use App\Models\Vehicle;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,9 +32,15 @@ class LedgerService
             $priorPayments = (float) Payment::query()
                 ->where('vehicle_id', $vehicle->id)
                 ->whereDate('pay_date', '<', $from)
+                ->selectRaw('COALESCE(SUM(amount + COALESCE(discount_amount, 0)), 0) as settled')
+                ->value('settled');
+
+            $priorOwnerAllocs = (float) PaymentAllocation::query()
+                ->whereHas('deliveryOrder', fn (Builder $q) => $q->where('vehicle_id', $vehicle->id)->where('status', DoStatus::Active->value))
+                ->whereHas('payment', fn (Builder $q) => $q->whereNull('vehicle_id')->whereDate('pay_date', '<', $from))
                 ->sum('amount');
 
-            $openingBalance = round($openingBalance + $priorDoNet - $priorPayments, 2);
+            $openingBalance = round($openingBalance + $priorDoNet - $priorPayments - $priorOwnerAllocs, 2);
         }
 
         $dos = DeliveryOrder::query()
@@ -71,7 +78,7 @@ class LedgerService
                 'id' => $do->id,
                 'type' => 'DO',
                 'ref_no' => $do->do_no,
-                'particulars' => "{$do->load_class->value} load ({$payDetail})"
+                'particulars' => "{$do->tripLabel()} ({$payDetail})"
                     .($do->loading_place ? " — {$do->loading_place}" : ''),
                 'debit' => round((float) $do->amount, 2),
                 'credit' => round((float) $do->received_amount, 2),
@@ -79,18 +86,62 @@ class LedgerService
         }
 
         foreach ($payments as $pay) {
+            if ((float) $pay->amount > 0) {
+                $entries->push([
+                    'date' => $pay->pay_date->toDateString(),
+                    'sort_time' => '23:59:59',
+                    'sort_order' => 2,
+                    'id' => $pay->id,
+                    'type' => 'Payment',
+                    'ref_no' => $pay->receipt_no,
+                    'particulars' => "Payment ({$pay->mode->value})"
+                        .($pay->reference ? " Ref: {$pay->reference}" : '')
+                        .($pay->note ? " — {$pay->note}" : ''),
+                    'debit' => 0.00,
+                    'credit' => round((float) $pay->amount, 2),
+                ]);
+            }
+
+            if ((float) $pay->discount_amount > 0) {
+                $entries->push([
+                    'date' => $pay->pay_date->toDateString(),
+                    'sort_time' => '23:59:59',
+                    'sort_order' => 3,
+                    'id' => $pay->id,
+                    'type' => 'Discount',
+                    'ref_no' => $pay->receipt_no,
+                    'particulars' => 'Settlement Discount'.($pay->note ? " — {$pay->note}" : ''),
+                    'debit' => 0.00,
+                    'credit' => round((float) $pay->discount_amount, 2),
+                ]);
+            }
+        }
+
+        $ownerAllocs = PaymentAllocation::query()
+            ->with(['payment', 'deliveryOrder'])
+            ->whereHas('deliveryOrder', fn (Builder $q) => $q->where('vehicle_id', $vehicle->id)->where('status', DoStatus::Active->value))
+            ->whereHas('payment', function (Builder $q) use ($from, $to): void {
+                $q->whereNull('vehicle_id')
+                    ->when($from, fn (Builder $dq) => $dq->whereDate('pay_date', '>=', $from))
+                    ->when($to, fn (Builder $dq) => $dq->whereDate('pay_date', '<=', $to));
+            })
+            ->get();
+
+        foreach ($ownerAllocs as $alloc) {
+            if (! $alloc->payment || ! $alloc->deliveryOrder) {
+                continue;
+            }
             $entries->push([
-                'date' => $pay->pay_date->toDateString(),
+                'date' => $alloc->payment->pay_date->toDateString(),
                 'sort_time' => '23:59:59',
                 'sort_order' => 2,
-                'id' => $pay->id,
-                'type' => 'Payment',
-                'ref_no' => $pay->receipt_no,
-                'particulars' => "Payment ({$pay->mode->value})"
-                    .($pay->reference ? " Ref: {$pay->reference}" : '')
-                    .($pay->note ? " — {$pay->note}" : ''),
+                'id' => $alloc->payment->id,
+                'type' => 'Owner Payment',
+                'ref_no' => $alloc->payment->receipt_no,
+                'particulars' => "Owner Payment ({$alloc->payment->mode->value}) -> {$alloc->deliveryOrder->do_no}"
+                    .((float) $alloc->payment->discount_amount > 0 ? ' (incl. discount share)' : ''),
                 'debit' => 0.00,
-                'credit' => round((float) $pay->amount, 2),
+                'credit' => round((float) $alloc->amount, 2),
             ]);
         }
 
@@ -111,7 +162,8 @@ class LedgerService
 
         $totalDo = round((float) $dos->sum('amount'), 2);
         $cashReceivedOnDo = round((float) $dos->sum('received_amount'), 2);
-        $creditPayments = round((float) $payments->sum('amount'), 2);
+        $creditPayments = round((float) $payments->sum('amount') + (float) $ownerAllocs->sum('amount'), 2);
+        $discountsAllowed = round((float) $payments->sum('discount_amount'), 2);
 
         return [
             'opening_balance' => $openingBalance,
@@ -120,6 +172,7 @@ class LedgerService
                 'total_do_amount' => $totalDo,
                 'cash_received_on_do' => $cashReceivedOnDo,
                 'credit_payments_received' => $creditPayments,
+                'discounts_allowed' => $discountsAllowed,
                 'closing_balance' => $running,
             ],
         ];
@@ -137,7 +190,7 @@ class LedgerService
         $vehicles = Vehicle::query()
             ->with([
                 'owner',
-                'deliveryOrders' => fn ($q) => $q->where('status', DoStatus::Active->value)->with('allocations'),
+                'deliveryOrders' => fn ($q) => $q->where('status', DoStatus::Active->value)->with('allocations.payment'),
                 'payments',
             ])
             ->when($search, function ($q) use ($search) {
@@ -155,7 +208,13 @@ class LedgerService
         return $vehicles->map(function (Vehicle $v) use ($today) {
             $totalDo = round((float) $v->deliveryOrders->sum('amount'), 2);
             $cashOnDo = round((float) $v->deliveryOrders->sum('received_amount'), 2);
-            $totalPaid = round((float) $v->payments->sum('amount'), 2);
+            $directSettled = round((float) $v->payments->sum(fn (Payment $p): float => $p->settledAmount()), 2);
+            $ownerAllocated = round((float) $v->deliveryOrders->sum(
+                fn (DeliveryOrder $do): float => (float) $do->allocations
+                    ->filter(fn (PaymentAllocation $a): bool => $a->payment !== null && $a->payment->vehicle_id === null)
+                    ->sum('amount')
+            ), 2);
+            $totalPaid = round($directSettled + $ownerAllocated, 2);
             $unallocatedAdvance = round((float) $v->payments->sum('unallocated_amount'), 2);
             $totalCreditGenerated = round($totalDo - $cashOnDo + (float) $v->opening_balance, 2);
             $netOutstanding = round($totalCreditGenerated - $totalPaid, 2);
@@ -214,9 +273,16 @@ class LedgerService
     {
         $vehicles = $owner->vehicles()->withTrashed()->orderBy('code')->get();
         $vehicleIds = $vehicles->pluck('id');
-        $openingBalance = (float) $vehicles->sum('opening_balance');
+        $openingBalance = round((float) $owner->opening_balance + (float) $vehicles->sum('opening_balance'), 2);
 
         $doScope = function (Builder $query) use ($owner, $vehicleIds): void {
+            $query->where('owner_id', $owner->id);
+            if ($vehicleIds->isNotEmpty()) {
+                $query->orWhereIn('vehicle_id', $vehicleIds);
+            }
+        };
+
+        $paymentScope = function (Builder $query) use ($owner, $vehicleIds): void {
             $query->where('owner_id', $owner->id);
             if ($vehicleIds->isNotEmpty()) {
                 $query->orWhereIn('vehicle_id', $vehicleIds);
@@ -231,12 +297,11 @@ class LedgerService
                 ->selectRaw('COALESCE(SUM(amount - received_amount), 0) as net')
                 ->value('net');
 
-            $priorPayments = $vehicleIds->isNotEmpty()
-                ? (float) Payment::query()
-                    ->whereIn('vehicle_id', $vehicleIds)
-                    ->whereDate('pay_date', '<', $from)
-                    ->sum('amount')
-                : 0.0;
+            $priorPayments = (float) Payment::query()
+                ->where($paymentScope)
+                ->whereDate('pay_date', '<', $from)
+                ->selectRaw('COALESCE(SUM(amount + COALESCE(discount_amount, 0)), 0) as settled')
+                ->value('settled');
 
             $openingBalance = round($openingBalance + $priorDoNet - $priorPayments, 2);
         }
@@ -251,16 +316,14 @@ class LedgerService
             ->orderBy('id')
             ->get();
 
-        $payments = $vehicleIds->isNotEmpty()
-            ? Payment::query()
-                ->with('vehicle')
-                ->whereIn('vehicle_id', $vehicleIds)
-                ->when($from, fn (Builder $q) => $q->whereDate('pay_date', '>=', $from))
-                ->when($to, fn (Builder $q) => $q->whereDate('pay_date', '<=', $to))
-                ->orderBy('pay_date')
-                ->orderBy('id')
-                ->get()
-            : collect();
+        $payments = Payment::query()
+            ->with(['vehicle', 'allocations.deliveryOrder'])
+            ->where($paymentScope)
+            ->when($from, fn (Builder $q) => $q->whereDate('pay_date', '>=', $from))
+            ->when($to, fn (Builder $q) => $q->whereDate('pay_date', '<=', $to))
+            ->orderBy('pay_date')
+            ->orderBy('id')
+            ->get();
 
         $entries = collect();
 
@@ -280,7 +343,7 @@ class LedgerService
                 'type' => 'DO',
                 'vehicle' => "{$do->vehicle_code} ({$do->vehicle_number})",
                 'ref_no' => $do->do_no,
-                'particulars' => "{$do->vehicle_number} — {$do->load_class->value} load ({$payDetail})"
+                'particulars' => "{$do->vehicle_number} — {$do->tripLabel()} ({$payDetail})"
                     .($do->loading_place ? " — {$do->loading_place}" : ''),
                 'debit' => round((float) $do->amount, 2),
                 'credit' => round((float) $do->received_amount, 2),
@@ -288,21 +351,40 @@ class LedgerService
         }
 
         foreach ($payments as $pay) {
-            $vehLabel = $pay->vehicle ? $pay->vehicle->number : '-';
-            $entries->push([
-                'date' => $pay->pay_date->toDateString(),
-                'sort_time' => '23:59:59',
-                'sort_order' => 2,
-                'id' => $pay->id,
-                'type' => 'Payment',
-                'vehicle' => $pay->vehicle ? "{$pay->vehicle->code} ({$pay->vehicle->number})" : '-',
-                'ref_no' => $pay->receipt_no,
-                'particulars' => "{$vehLabel} — Payment ({$pay->mode->value})"
-                    .($pay->reference ? " Ref: {$pay->reference}" : '')
-                    .($pay->note ? " — {$pay->note}" : ''),
-                'debit' => 0.00,
-                'credit' => round((float) $pay->amount, 2),
-            ]);
+            $vehLabel = $pay->vehicle ? $pay->vehicle->number : 'Owner Account (All Vehicles)';
+            $vehColumn = $pay->vehicle ? "{$pay->vehicle->code} ({$pay->vehicle->number})" : 'Owner Level';
+
+            if ((float) $pay->amount > 0) {
+                $entries->push([
+                    'date' => $pay->pay_date->toDateString(),
+                    'sort_time' => '23:59:59',
+                    'sort_order' => 2,
+                    'id' => $pay->id,
+                    'type' => 'Payment',
+                    'vehicle' => $vehColumn,
+                    'ref_no' => $pay->receipt_no,
+                    'particulars' => "{$vehLabel} — Payment ({$pay->mode->value})"
+                        .($pay->reference ? " Ref: {$pay->reference}" : '')
+                        .($pay->note ? " — {$pay->note}" : ''),
+                    'debit' => 0.00,
+                    'credit' => round((float) $pay->amount, 2),
+                ]);
+            }
+
+            if ((float) $pay->discount_amount > 0) {
+                $entries->push([
+                    'date' => $pay->pay_date->toDateString(),
+                    'sort_time' => '23:59:59',
+                    'sort_order' => 3,
+                    'id' => $pay->id,
+                    'type' => 'Discount',
+                    'vehicle' => $vehColumn,
+                    'ref_no' => $pay->receipt_no,
+                    'particulars' => "{$vehLabel} — Settlement Discount".($pay->note ? " — {$pay->note}" : ''),
+                    'debit' => 0.00,
+                    'credit' => round((float) $pay->discount_amount, 2),
+                ]);
+            }
         }
 
         $sorted = $entries->sortBy([
@@ -321,14 +403,21 @@ class LedgerService
         });
 
         $dosByVehicle = $dos->groupBy('vehicle_id');
-        $paymentsByVehicle = $payments->groupBy('vehicle_id');
+        $paymentsByVehicle = $payments->whereNotNull('vehicle_id')->groupBy('vehicle_id');
+        $ownerLevelAllocsByVehicle = $payments->whereNull('vehicle_id')
+            ->flatMap(fn (Payment $p) => $p->allocations)
+            ->filter(fn (PaymentAllocation $a): bool => $a->deliveryOrder !== null)
+            ->groupBy(fn (PaymentAllocation $a): int => (int) $a->deliveryOrder->vehicle_id);
 
-        $vehicleBreakdown = $vehicles->map(function (Vehicle $vehicle) use ($dosByVehicle, $paymentsByVehicle): array {
+        $vehicleBreakdown = $vehicles->map(function (Vehicle $vehicle) use ($dosByVehicle, $paymentsByVehicle, $ownerLevelAllocsByVehicle): array {
             $vDos = $dosByVehicle->get($vehicle->id, collect());
             $vPays = $paymentsByVehicle->get($vehicle->id, collect());
+            $vOwnerAllocs = $ownerLevelAllocsByVehicle->get($vehicle->id, collect());
             $billed = round((float) $vDos->sum('amount'), 2);
             $cashOnDo = round((float) $vDos->sum('received_amount'), 2);
-            $paid = round((float) $vPays->sum('amount'), 2);
+            $directSettled = (float) $vPays->sum(fn (Payment $p): float => $p->settledAmount());
+            $ownerAllocAmt = (float) $vOwnerAllocs->sum('amount');
+            $paid = round($directSettled + $ownerAllocAmt, 2);
 
             return [
                 'vehicle' => $vehicle,
@@ -344,6 +433,7 @@ class LedgerService
         $totalDo = round((float) $dos->sum('amount'), 2);
         $cashReceivedOnDo = round((float) $dos->sum('received_amount'), 2);
         $creditPayments = round((float) $payments->sum('amount'), 2);
+        $discountsAllowed = round((float) $payments->sum('discount_amount'), 2);
 
         return [
             'opening_balance' => $openingBalance,
@@ -355,6 +445,7 @@ class LedgerService
                 'total_do_amount' => $totalDo,
                 'cash_received_on_do' => $cashReceivedOnDo,
                 'credit_payments_received' => $creditPayments,
+                'discounts_allowed' => $discountsAllowed,
                 'closing_balance' => $running,
             ],
         ];
@@ -371,7 +462,8 @@ class LedgerService
 
         $owners = Owner::query()
             ->with([
-                'vehicles' => fn ($q) => $q->with([
+                'payments',
+                'vehicles' => fn ($q) => $q->withTrashed()->with([
                     'deliveryOrders' => fn ($dq) => $dq->where('status', DoStatus::Active->value)->with('allocations'),
                     'payments',
                 ]),
@@ -389,13 +481,13 @@ class LedgerService
 
         return $owners->map(function (Owner $owner) use ($today): array {
             $vehicles = $owner->vehicles;
-            $opening = round((float) $vehicles->sum('opening_balance'), 2);
+            $opening = round((float) $owner->opening_balance + (float) $vehicles->sum('opening_balance'), 2);
             $allDos = $vehicles->flatMap->deliveryOrders;
-            $allPayments = $vehicles->flatMap->payments;
+            $allPayments = $owner->payments->merge($vehicles->flatMap->payments)->unique('id');
 
             $totalDo = round((float) $allDos->sum('amount'), 2);
             $cashOnDo = round((float) $allDos->sum('received_amount'), 2);
-            $totalPaid = round((float) $allPayments->sum('amount'), 2);
+            $totalPaid = round((float) $allPayments->sum(fn (Payment $p): float => $p->settledAmount()), 2);
             $totalCredit = round($totalDo - $cashOnDo + $opening, 2);
             $netOutstanding = round($totalCredit - $totalPaid, 2);
 

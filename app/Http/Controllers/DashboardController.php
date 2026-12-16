@@ -34,7 +34,11 @@ class DashboardController extends Controller
             $todayCashCollected = round($todayDoCash + $todayPayments, 2);
 
             $outstandings = $ledger->vehicleOutstandings(null, true);
-            $totalCreditOutstanding = round((float) $outstandings->sum('outstanding'), 2);
+            $ownerCreditOutstanding = (float) $ledger->ownerOutstandings(null, true)->sum('outstanding');
+            $unownedVehicleOutstanding = (float) $outstandings
+                ->filter(fn (array $r): bool => $r['vehicle']->owner_id === null)
+                ->sum('outstanding');
+            $totalCreditOutstanding = round($ownerCreditOutstanding + $unownedVehicleOutstanding, 2);
 
             return [
                 'today_do_count' => $todayDoCount,

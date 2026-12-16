@@ -2,13 +2,16 @@
 
 namespace App\Services;
 
+use App\Enums\CollectionMode;
 use App\Enums\DoStatus;
+use App\Enums\ExpenseMode;
 use App\Enums\LoadClass;
 use App\Enums\PaymentMode;
 use App\Models\DeliveryOrder;
 use App\Models\Expense;
 use App\Models\Owner;
 use App\Models\Payment;
+use App\Models\PaymentAllocation;
 use App\Models\Rate;
 use App\Models\Setting;
 use App\Models\Vehicle;
@@ -24,7 +27,7 @@ class ReportService
         'owner_summary' => 'Owner-wise Consolidated Report (मालिक अनुसार समेकित रिपोर्ट)',
         'day_do_summary' => 'Day-wise DO Summary (दैनिक DO सारांश)',
         'vehicle_full' => 'Vehicle-wise Full Report (गाड़ी अनुसार रिपोर्ट)',
-        'load_class' => 'First / Second Load Report (लोड श्रेणी)',
+        'load_class' => 'Trip-wise Report (ट्रिप क्रम रिपोर्ट)',
         'cash_do' => 'Cash DO Report (नकद DO)',
         'credit_do' => 'Credit DO & Outstanding (उधार DO)',
         'payment_entries' => 'All Payment Entries (क्रेडिट पेमेंट)',
@@ -56,16 +59,20 @@ class ReportService
     {
         $from = $filters['date_from'] ?? now()->startOfMonth()->toDateString();
         $to = $filters['date_to'] ?? now()->toDateString();
+        $timeFrom = $this->normalizeTime($filters['time_from'] ?? null, '00:00');
+        $timeTo = $this->normalizeTime($filters['time_to'] ?? null, '23:59');
+        $fromAt = "{$from} {$timeFrom}:00";
+        $toAt = "{$to} {$timeTo}:59";
         $vehicleId = ! empty($filters['vehicle_id']) ? (int) $filters['vehicle_id'] : null;
         $ownerId = ! empty($filters['owner_id']) ? (int) $filters['owner_id'] : null;
         $mode = $filters['mode'] ?? null;
         $search = trim((string) ($filters['search'] ?? ''));
 
-        return match ($type) {
-            'do_register', 'cash_do', 'credit_do', 'load_class' => $this->doReport($type, $from, $to, $vehicleId, $ownerId, $mode, $search, $exportAll),
-            'owner_summary' => $this->ownerSummaryReport($from, $to, $ownerId, $search),
-            'day_do_summary' => $this->dayDoSummary($from, $to, $vehicleId, $ownerId),
-            'vehicle_full' => $this->vehicleFullReport($from, $to, $vehicleId, $ownerId, $search),
+        $report = match ($type) {
+            'do_register', 'cash_do', 'credit_do', 'load_class' => $this->doReport($type, $from, $to, $fromAt, $toAt, $vehicleId, $ownerId, $mode, $search, $exportAll),
+            'owner_summary' => $this->ownerSummaryReport($from, $to, $fromAt, $toAt, $ownerId, $search),
+            'day_do_summary' => $this->dayDoSummary($from, $to, $fromAt, $toAt, $vehicleId, $ownerId),
+            'vehicle_full' => $this->vehicleFullReport($from, $to, $fromAt, $toAt, $vehicleId, $ownerId, $search),
             'payment_entries' => $this->paymentEntries($from, $to, $vehicleId, $ownerId, $mode, $search, $exportAll),
             'vehicle_outstanding' => $this->vehicleOutstanding($search, $ownerId),
             'vehicle_master' => $this->vehicleMaster($search, $ownerId),
@@ -80,19 +87,22 @@ class ReportService
             'profit_loss' => $this->profitLoss($from, $to),
             'cash_book' => $this->cashBook($to),
             'rate_history' => $this->rateHistory(),
-            'user_audit' => $this->userAudit($from, $to, $search, $exportAll),
-            default => $this->doReport('do_register', $from, $to, $vehicleId, $ownerId, $mode, $search, $exportAll),
+            'user_audit' => $this->userAudit($fromAt, $toAt, $search, $exportAll),
+            default => $this->doReport('do_register', $from, $to, $fromAt, $toAt, $vehicleId, $ownerId, $mode, $search, $exportAll),
         };
+
+        $report['opening_summary'] = $this->buildOpeningSummary($from, $to, $fromAt, $toAt, $ownerId, $vehicleId);
+
+        return $report;
     }
 
-    private function doReport(string $type, string $from, string $to, ?int $vehicleId, ?int $ownerId, ?string $mode, string $search, bool $exportAll): array
+    private function doReport(string $type, string $from, string $to, string $fromAt, string $toAt, ?int $vehicleId, ?int $ownerId, ?string $mode, string $search, bool $exportAll): array
     {
         $ownerVehicleIds = $this->ownerVehicleIds($ownerId);
 
         $query = DeliveryOrder::query()
             ->with('allocations')
-            ->whereDate('do_date', '>=', $from)
-            ->whereDate('do_date', '<=', $to)
+            ->tap(fn (Builder $q) => $this->applyDoWindow($q, $from, $to, $fromAt, $toAt))
             ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
             ->when($ownerId !== null, function (Builder $q) use ($ownerId, $ownerVehicleIds) {
                 $q->where(function (Builder $sub) use ($ownerId, $ownerVehicleIds) {
@@ -129,7 +139,7 @@ class ReportService
             $d->vehicle_code.' / '.$d->vehicle_number,
             $d->owner_name ?: '-',
             $d->tyre.'T',
-            strtoupper($d->load_class->value).' (#'.$d->load_sequence.')',
+            $d->tripLabel(),
             strtoupper($d->payment_mode->value),
             number_format((float) $d->amount, 2, '.', ''),
             number_format((float) $d->received_amount, 2, '.', ''),
@@ -139,21 +149,20 @@ class ReportService
 
         return [
             'title' => $this->appendOwnerTitle(self::TYPES[$type] ?? 'DO Report', $ownerId),
-            'headings' => ['DO No', 'Date', 'Vehicle', 'Owner', 'Tyre', 'Load Class', 'Mode', 'Amount', 'Received', 'Due', 'Status'],
+            'headings' => ['DO No', 'Date', 'Vehicle', 'Owner', 'Tyre', 'Trip', 'Mode', 'Amount', 'Received', 'Due', 'Status'],
             'rows' => $rows,
             'totals' => ['TOTAL (Active)', '', '', '', '', '', '', number_format($totalAmt, 2, '.', ''), number_format($totalRecv, 2, '.', ''), number_format($totalOut, 2, '.', ''), ''],
             'paginator' => $paginator,
         ];
     }
 
-    private function dayDoSummary(string $from, string $to, ?int $vehicleId, ?int $ownerId): array
+    private function dayDoSummary(string $from, string $to, string $fromAt, string $toAt, ?int $vehicleId, ?int $ownerId): array
     {
         $ownerVehicleIds = $this->ownerVehicleIds($ownerId);
 
         $rows = DeliveryOrder::query()
             ->where('status', DoStatus::Active->value)
-            ->whereDate('do_date', '>=', $from)
-            ->whereDate('do_date', '<=', $to)
+            ->tap(fn (Builder $q) => $this->applyDoWindow($q, $from, $to, $fromAt, $toAt))
             ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
             ->when($ownerId !== null, function (Builder $q) use ($ownerId, $ownerVehicleIds) {
                 $q->where(function (Builder $sub) use ($ownerId, $ownerVehicleIds) {
@@ -193,14 +202,13 @@ class ReportService
         ];
     }
 
-    private function vehicleFullReport(string $from, string $to, ?int $vehicleId, ?int $ownerId, string $search): array
+    private function vehicleFullReport(string $from, string $to, string $fromAt, string $toAt, ?int $vehicleId, ?int $ownerId, string $search): array
     {
         $ownerVehicleIds = $this->ownerVehicleIds($ownerId);
 
         $dos = DeliveryOrder::query()
             ->where('status', DoStatus::Active->value)
-            ->whereDate('do_date', '>=', $from)
-            ->whereDate('do_date', '<=', $to)
+            ->tap(fn (Builder $q) => $this->applyDoWindow($q, $from, $to, $fromAt, $toAt))
             ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
             ->when($ownerId !== null, function (Builder $q) use ($ownerId, $ownerVehicleIds) {
                 $q->where(function (Builder $sub) use ($ownerId, $ownerVehicleIds) {
@@ -217,15 +225,28 @@ class ReportService
             ->get();
 
         $paymentsByVehicle = Payment::query()
+            ->whereNotNull('vehicle_id')
             ->whereDate('pay_date', '>=', $from)
             ->whereDate('pay_date', '<=', $to)
             ->when($ownerId !== null, fn ($q) => $q->whereIn('vehicle_id', $ownerVehicleIds ?: [-1]))
-            ->selectRaw('vehicle_id, SUM(amount) as paid_amt')
+            ->selectRaw('vehicle_id, SUM(amount + COALESCE(discount_amount, 0)) as paid_amt')
             ->groupBy('vehicle_id')
             ->pluck('paid_amt', 'vehicle_id');
 
-        $rows = $dos->map(function ($r) use ($paymentsByVehicle) {
-            $paid = (float) ($paymentsByVehicle[$r->vehicle_id] ?? 0);
+        $ownerAllocsByVehicle = PaymentAllocation::query()
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->join('delivery_orders', 'delivery_orders.id', '=', 'payment_allocations.delivery_order_id')
+            ->whereNull('payments.vehicle_id')
+            ->whereDate('payments.pay_date', '>=', $from)
+            ->whereDate('payments.pay_date', '<=', $to)
+            ->when($ownerId !== null, fn ($q) => $q->where('payments.owner_id', $ownerId))
+            ->when($vehicleId, fn ($q) => $q->where('delivery_orders.vehicle_id', $vehicleId))
+            ->selectRaw('delivery_orders.vehicle_id as vehicle_id, SUM(payment_allocations.amount) as alloc_amt')
+            ->groupBy('delivery_orders.vehicle_id')
+            ->pluck('alloc_amt', 'vehicle_id');
+
+        $rows = $dos->map(function ($r) use ($paymentsByVehicle, $ownerAllocsByVehicle) {
+            $paid = (float) ($paymentsByVehicle[$r->vehicle_id] ?? 0) + (float) ($ownerAllocsByVehicle[$r->vehicle_id] ?? 0);
             $net = (float) $r->total_amt - (float) $r->recv_amt - $paid;
 
             return [
@@ -249,7 +270,7 @@ class ReportService
                 $dos->sum('do_cnt'),
                 number_format((float) $dos->sum('total_amt'), 2, '.', ''),
                 number_format((float) $dos->sum('recv_amt'), 2, '.', ''),
-                number_format((float) $dos->sum(fn ($r) => (float) ($paymentsByVehicle[$r->vehicle_id] ?? 0)), 2, '.', ''),
+                number_format((float) $dos->sum(fn ($r) => (float) ($paymentsByVehicle[$r->vehicle_id] ?? 0) + (float) ($ownerAllocsByVehicle[$r->vehicle_id] ?? 0)), 2, '.', ''),
                 '',
             ],
             'paginator' => null,
@@ -261,17 +282,25 @@ class ReportService
         $ownerVehicleIds = $this->ownerVehicleIds($ownerId);
 
         $query = Payment::query()
-            ->with('vehicle.owner')
+            ->with(['vehicle.owner', 'owner'])
             ->whereDate('pay_date', '>=', $from)
             ->whereDate('pay_date', '<=', $to)
             ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
-            ->when($ownerId !== null, fn ($q) => $q->whereIn('vehicle_id', $ownerVehicleIds ?: [-1]))
+            ->when($ownerId !== null, function (Builder $q) use ($ownerId, $ownerVehicleIds): void {
+                $q->where(function (Builder $sub) use ($ownerId, $ownerVehicleIds): void {
+                    $sub->where('owner_id', $ownerId);
+                    if (! empty($ownerVehicleIds)) {
+                        $sub->orWhereIn('vehicle_id', $ownerVehicleIds);
+                    }
+                });
+            })
             ->when($mode, fn ($q) => $q->where('mode', $mode))
             ->when($search !== '', fn ($q) => $q->where(fn ($sub) => $sub->where('receipt_no', 'like', "%{$search}%")->orWhere('reference', 'like', "%{$search}%")))
             ->orderByDesc('pay_date')
             ->orderByDesc('id');
 
         $totalAmt = round((float) (clone $query)->sum('amount'), 2);
+        $totalDiscount = round((float) (clone $query)->sum('discount_amount'), 2);
         $totalAdv = round((float) (clone $query)->sum('unallocated_amount'), 2);
 
         $paginator = $exportAll ? null : $query->paginate(50)->withQueryString();
@@ -279,19 +308,20 @@ class ReportService
 
         return [
             'title' => $this->appendOwnerTitle(self::TYPES['payment_entries'], $ownerId),
-            'headings' => ['Receipt No', 'Date', 'Vehicle', 'Owner', 'Mode', 'Reference', 'Amount', 'Advance Left', 'Note'],
+            'headings' => ['Receipt No', 'Date', 'Vehicle', 'Owner', 'Mode', 'Reference', 'Paid Amount', 'Discount', 'Advance Left', 'Note'],
             'rows' => $items->map(fn (Payment $p) => [
                 $p->receipt_no,
                 $p->pay_date->format('d-m-Y'),
-                ($p->vehicle?->code ?? '').' / '.($p->vehicle?->number ?? ''),
-                $p->vehicle?->owner?->name ?? $p->vehicle?->owner_name ?? '-',
+                $p->vehicle ? ($p->vehicle->code.' / '.$p->vehicle->number) : 'All Vehicles (Owner)',
+                $p->owner?->name ?? $p->vehicle?->owner?->name ?? $p->vehicle?->owner_name ?? '-',
                 $p->mode->value,
                 $p->reference ?? '-',
                 number_format((float) $p->amount, 2, '.', ''),
+                number_format((float) $p->discount_amount, 2, '.', ''),
                 number_format((float) $p->unallocated_amount, 2, '.', ''),
                 $p->note ?? '',
             ]),
-            'totals' => ['TOTAL', '', '', '', '', '', number_format($totalAmt, 2, '.', ''), number_format($totalAdv, 2, '.', ''), ''],
+            'totals' => ['TOTAL', '', '', '', '', '', number_format($totalAmt, 2, '.', ''), number_format($totalDiscount, 2, '.', ''), number_format($totalAdv, 2, '.', ''), ''],
             'paginator' => $paginator,
         ];
     }
@@ -413,7 +443,7 @@ class ReportService
      * When owner_id is selected, show every vehicle of that owner with period & total dues.
      * When owner_id is omitted, show one consolidated row per owner across all their vehicles.
      */
-    private function ownerSummaryReport(string $from, string $to, ?int $ownerId, string $search): array
+    private function ownerSummaryReport(string $from, string $to, string $fromAt, string $toAt, ?int $ownerId, string $search): array
     {
         if ($ownerId !== null) {
             $owner = Owner::query()->findOrFail($ownerId);
@@ -462,8 +492,7 @@ class ReportService
             $vehicleIds = $owner->vehicles->pluck('id');
             $dos = DeliveryOrder::query()
                 ->where('status', DoStatus::Active->value)
-                ->whereDate('do_date', '>=', $from)
-                ->whereDate('do_date', '<=', $to)
+                ->tap(fn (Builder $q) => $this->applyDoWindow($q, $from, $to, $fromAt, $toAt))
                 ->where(function (Builder $q) use ($owner, $vehicleIds) {
                     $q->where('owner_id', $owner->id);
                     if ($vehicleIds->isNotEmpty()) {
@@ -472,13 +501,17 @@ class ReportService
                 })
                 ->get(['amount', 'received_amount']);
 
-            $paid = $vehicleIds->isNotEmpty()
-                ? (float) Payment::query()
-                    ->whereIn('vehicle_id', $vehicleIds)
-                    ->whereDate('pay_date', '>=', $from)
-                    ->whereDate('pay_date', '<=', $to)
-                    ->sum('amount')
-                : 0.0;
+            $paid = (float) Payment::query()
+                ->where(function (Builder $q) use ($owner, $vehicleIds): void {
+                    $q->where('owner_id', $owner->id);
+                    if ($vehicleIds->isNotEmpty()) {
+                        $q->orWhereIn('vehicle_id', $vehicleIds);
+                    }
+                })
+                ->whereDate('pay_date', '>=', $from)
+                ->whereDate('pay_date', '<=', $to)
+                ->selectRaw('COALESCE(SUM(amount + COALESCE(discount_amount, 0)), 0) as settled')
+                ->value('settled');
 
             $billed = round((float) $dos->sum('amount'), 2);
             $cash = round((float) $dos->sum('received_amount'), 2);
@@ -703,15 +736,17 @@ class ReportService
         $doTotal = (float) DeliveryOrder::query()->where('status', DoStatus::Active->value)->whereDate('do_date', '>=', $from)->whereDate('do_date', '<=', $to)->sum('amount');
         $doCash = (float) DeliveryOrder::query()->where('status', DoStatus::Active->value)->whereDate('do_date', '>=', $from)->whereDate('do_date', '<=', $to)->sum('received_amount');
         $creditCollected = (float) Payment::query()->whereDate('pay_date', '>=', $from)->whereDate('pay_date', '<=', $to)->sum('amount');
+        $discountTotal = (float) Payment::query()->whereDate('pay_date', '>=', $from)->whereDate('pay_date', '<=', $to)->sum('discount_amount');
         $expTotal = (float) Expense::query()->whereDate('expense_date', '>=', $from)->whereDate('expense_date', '<=', $to)->sum('amount');
 
         $rows = collect([
             ['Total DO Billed Income', number_format($doTotal, 2, '.', '')],
             ['Cash Collected on DOs', number_format($doCash, 2, '.', '')],
             ['Credit Payments Collected', number_format($creditCollected, 2, '.', '')],
+            ['Discounts Allowed (Rebate)', number_format($discountTotal, 2, '.', '')],
             ['Total Realized Collection (Cash DO + Payments)', number_format($doCash + $creditCollected, 2, '.', '')],
             ['Total Expenses', number_format($expTotal, 2, '.', '')],
-            ['Net Accrual Profit (DO Income - Expenses)', number_format($doTotal - $expTotal, 2, '.', '')],
+            ['Net Accrual Profit (DO Income - Discounts - Expenses)', number_format($doTotal - $discountTotal - $expTotal, 2, '.', '')],
             ['Net Cash Surplus (Realized - Expenses)', number_format(($doCash + $creditCollected) - $expTotal, 2, '.', '')],
         ]);
 
@@ -762,15 +797,14 @@ class ReportService
         ];
     }
 
-    private function userAudit(string $from, string $to, string $search, bool $exportAll): array
+    private function userAudit(string $fromAt, string $toAt, string $search, bool $exportAll): array
     {
-        $companyId = TenantContext::id();
         $companyId = TenantContext::id();
         $query = Activity::query()
             ->with('causer')
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
+            ->where('created_at', '>=', $fromAt)
+            ->where('created_at', '<=', $toAt)
             ->when($search !== '', fn ($q) => $q->where('description', 'like', "%{$search}%"))
             ->orderByDesc('id');
 
@@ -791,5 +825,121 @@ class ReportService
             'totals' => [],
             'paginator' => $paginator,
         ];
+    }
+
+    private function normalizeTime(?string $time, string $fallback): string
+    {
+        $clean = trim((string) $time);
+        if (preg_match('/^\d{2}:\d{2}$/', $clean)) {
+            return $clean;
+        }
+
+        return $fallback;
+    }
+
+    private function applyDoWindow(Builder $query, string $from, string $to, string $fromAt, string $toAt): void
+    {
+        $query->where(function (Builder $q) use ($from, $to, $fromAt, $toAt) {
+            $q->where(function (Builder $withAt) use ($fromAt, $toAt) {
+                $withAt->whereNotNull('do_at')
+                    ->where('do_at', '>=', $fromAt)
+                    ->where('do_at', '<=', $toAt);
+            })->orWhere(function (Builder $withoutAt) use ($from, $to) {
+                $withoutAt->whereNull('do_at')
+                    ->whereDate('do_date', '>=', $from)
+                    ->whereDate('do_date', '<=', $to);
+            });
+        });
+    }
+
+    /**
+     * Opening cash / fund summary + optional owner/vehicle opening & closing due for the report period.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildOpeningSummary(string $from, string $to, string $fromAt, string $toAt, ?int $ownerId, ?int $vehicleId): array
+    {
+        $priorDoCash = (float) DeliveryOrder::query()
+            ->where('status', DoStatus::Active->value)
+            ->where(function (Builder $q) use ($from, $fromAt) {
+                $q->where(fn (Builder $a) => $a->whereNotNull('do_at')->where('do_at', '<', $fromAt))
+                    ->orWhere(fn (Builder $b) => $b->whereNull('do_at')->whereDate('do_date', '<', $from));
+            })
+            ->sum('cash_amount');
+
+        $priorPayCash = (float) Payment::query()
+            ->where('mode', CollectionMode::Cash->value)
+            ->whereDate('pay_date', '<', $from)
+            ->sum('amount');
+
+        $priorExpCash = (float) Expense::query()
+            ->where('mode', ExpenseMode::Cash->value)
+            ->whereDate('expense_date', '<', $from)
+            ->sum('amount');
+
+        $openingCash = round($priorDoCash + $priorPayCash - $priorExpCash, 2);
+
+        $periodDoCash = round((float) DeliveryOrder::query()
+            ->where('status', DoStatus::Active->value)
+            ->tap(fn (Builder $q) => $this->applyDoWindow($q, $from, $to, $fromAt, $toAt))
+            ->sum('cash_amount'), 2);
+
+        $periodDoOnline = round((float) DeliveryOrder::query()
+            ->where('status', DoStatus::Active->value)
+            ->tap(fn (Builder $q) => $this->applyDoWindow($q, $from, $to, $fromAt, $toAt))
+            ->sum('online_amount'), 2);
+
+        $periodPayCash = round((float) Payment::query()
+            ->where('mode', CollectionMode::Cash->value)
+            ->whereDate('pay_date', '>=', $from)
+            ->whereDate('pay_date', '<=', $to)
+            ->sum('amount'), 2);
+
+        $periodPayOnline = round((float) Payment::query()
+            ->where('mode', '!=', CollectionMode::Cash->value)
+            ->whereDate('pay_date', '>=', $from)
+            ->whereDate('pay_date', '<=', $to)
+            ->sum('amount'), 2);
+
+        $periodCashExpenses = round((float) Expense::query()
+            ->where('mode', ExpenseMode::Cash->value)
+            ->whereDate('expense_date', '>=', $from)
+            ->whereDate('expense_date', '<=', $to)
+            ->sum('amount'), 2);
+
+        $periodTotalExpenses = round((float) Expense::query()
+            ->whereDate('expense_date', '>=', $from)
+            ->whereDate('expense_date', '<=', $to)
+            ->sum('amount'), 2);
+
+        $periodCashIn = round($periodDoCash + $periodPayCash, 2);
+        $periodOnlineIn = round($periodDoOnline + $periodPayOnline, 2);
+        $closingCash = round($openingCash + $periodCashIn - $periodCashExpenses, 2);
+
+        $summary = [
+            'opening_cash' => $openingCash,
+            'period_cash_in' => $periodCashIn,
+            'period_online_in' => $periodOnlineIn,
+            'period_cash_expenses' => $periodCashExpenses,
+            'period_total_expenses' => $periodTotalExpenses,
+            'closing_cash' => $closingCash,
+            'entity_label' => null,
+            'entity_opening_due' => null,
+            'entity_closing_due' => null,
+        ];
+
+        if ($ownerId !== null && ($owner = Owner::query()->find($ownerId))) {
+            $statement = $this->ledger->ownerStatement($owner, $from, $to);
+            $summary['entity_label'] = "Owner: {$owner->name}";
+            $summary['entity_opening_due'] = $statement['opening_balance'];
+            $summary['entity_closing_due'] = $statement['summary']['closing_balance'];
+        } elseif ($vehicleId !== null && ($vehicle = Vehicle::query()->find($vehicleId))) {
+            $statement = $this->ledger->vehicleStatement($vehicle, $from, $to);
+            $summary['entity_label'] = "Vehicle: {$vehicle->code} ({$vehicle->number})";
+            $summary['entity_opening_due'] = $statement['opening_balance'];
+            $summary['entity_closing_due'] = $statement['summary']['closing_balance'];
+        }
+
+        return $summary;
     }
 }

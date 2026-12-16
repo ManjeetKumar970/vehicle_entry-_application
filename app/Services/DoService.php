@@ -81,6 +81,8 @@ class DoService
         $remainingHours = round(max(0, $targetAt->diffInMinutes($next['rotation_expires_at'], false) / 60), 2);
         $gap = $next['hours_since_last_do'];
 
+        $nextTripLabel = DeliveryOrder::formatOrdinalTrip((int) $next['load_sequence']);
+
         if ($isPrepaid) {
             if ($prepaidExpired) {
                 $hint = "BLOCKED: Prepaid contract expired on {$vehicle->prepaid_valid_until->format('d-m-Y')}. Renew or switch to Standard.";
@@ -93,11 +95,11 @@ class DoService
                 $hint = "Prepaid Contract Trip {$nextIdx} of {$prepaidTotal} ({$afterRem} remaining after this DO{$gapText}) — ₹0 on DO";
             }
         } elseif ($next['trip_no'] === 1) {
-            $hint = 'Trip #1 (Rotation #1) — First Load Rate ₹'.number_format($amount, 0)." ({$rotationHours}h window starts now)";
+            $hint = '1st Trip (Rotation #1) — First Load Rate ₹'.number_format($amount, 0)." ({$rotationHours}h window starts now)";
         } elseif ($next['load_class'] === LoadClass::Second) {
-            $hint = "Trip #{$next['trip_no']} (Rotation #{$next['rotation_no']}, Load #{$next['load_sequence']}) — {$gap}h since last DO (≤ {$rotationHours}h) → Less Rate ₹".number_format($amount, 0).' लागू';
+            $hint = "{$nextTripLabel} (Total Trip #{$next['trip_no']}, Rotation #{$next['rotation_no']}) — {$gap}h since last DO (≤ {$rotationHours}h) → Less Rate ₹".number_format($amount, 0).' लागू';
         } else {
-            $hint = "Trip #{$next['trip_no']} (New Rotation #{$next['rotation_no']}) — {$gap}h elapsed (> {$rotationHours}h limit) → Full First Rate ₹".number_format($amount, 0).' लागू';
+            $hint = "1st Trip (New Rotation #{$next['rotation_no']}, Total Trip #{$next['trip_no']}) — {$gap}h elapsed (> {$rotationHours}h limit) → Full First Rate ₹".number_format($amount, 0).' लागू';
         }
 
         $recentTrips = DeliveryOrder::query()
@@ -114,6 +116,7 @@ class DoService
                 'do_date' => $d->do_date->format('d-m-Y'),
                 'do_time' => substr((string) $d->do_time, 0, 5),
                 'trip_no' => $d->trip_no,
+                'trip_label' => $d->tripLabel(),
                 'rotation_no' => $d->rotation_no,
                 'load_class' => $d->load_class->value,
                 'load_sequence' => $d->load_sequence,
@@ -127,6 +130,7 @@ class DoService
         return [
             'load_class' => $next['load_class']->value,
             'load_sequence' => $next['load_sequence'],
+            'trip_label' => $nextTripLabel,
             'trip_no' => $next['trip_no'],
             'rotation_no' => $next['rotation_no'],
             'hours_since_last_do' => $next['hours_since_last_do'],
@@ -235,6 +239,7 @@ class DoService
             $rotationHours = $this->rotationHours();
             $startedAt = Carbon::createFromFormat('d-m-Y H:i', $preview['rotation_started_at']);
             $owner = $this->resolveDoOwner($data, $vehicle);
+            $this->ensureOwnerCreditLimit($owner, $finalAmount, (float) $pay['received_amount'], $isPrepaidTrip);
             $resolvedOwnerName = $owner?->name ?? $vehicle->owner_name;
 
             $do = DeliveryOrder::create([
@@ -359,6 +364,10 @@ class DoService
                 : $this->resolvePaymentBreakdown($data, $newAmount);
 
             $owner = $this->resolveDoOwner($data, $vehicle);
+            $oldCredit = ($do->owner_id === $owner?->id && $do->status === DoStatus::Active)
+                ? max(0.0, round((float) $do->amount - (float) $do->received_amount, 2))
+                : 0.0;
+            $this->ensureOwnerCreditLimit($owner, $newAmount, (float) $pay['received_amount'], $do->is_prepaid_trip, $oldCredit);
             $resolvedOwnerName = $owner?->name ?? $vehicle->owner_name;
 
             $do->update([
@@ -653,7 +662,7 @@ class DoService
 
     private function resolveDoOwner(array $data, Vehicle $vehicle): ?Owner
     {
-        $ownerId = ! empty($data['owner_id']) ? (int) $data['owner_id'] : $vehicle->owner_id;
+        $ownerId = $vehicle->owner_id ?: (! empty($data['owner_id']) ? (int) $data['owner_id'] : null);
         if (! $ownerId) {
             return null;
         }
@@ -663,7 +672,7 @@ class DoService
             return null;
         }
 
-        if (! empty($data['update_vehicle_owner']) || $vehicle->owner_id === null) {
+        if ($vehicle->owner_id === null) {
             $vehicle->update([
                 'owner_id' => $owner->id,
                 'owner_name' => $owner->name,
@@ -671,5 +680,31 @@ class DoService
         }
 
         return $owner;
+    }
+
+    private function ensureOwnerCreditLimit(
+        ?Owner $owner,
+        float $doAmount,
+        float $receivedAmount,
+        bool $isPrepaidTrip,
+        float $existingDoCredit = 0.0
+    ): void {
+        if ($isPrepaidTrip || ! $owner || $owner->credit_limit === null) {
+            return;
+        }
+
+        $newCredit = max(0.0, round($doAmount - $receivedAmount, 2));
+        if ($newCredit <= 0.0) {
+            return;
+        }
+
+        $currentOutstanding = max(0.0, round($owner->currentOutstanding() - $existingDoCredit, 2));
+        $limit = round((float) $owner->credit_limit, 2);
+
+        if (round($currentOutstanding + $newCredit, 2) > $limit) {
+            throw ValidationException::withMessages([
+                'payment_mode' => "मालिक ({$owner->name}) की क्रेडिट लिमिट (₹".number_format($limit, 2).') पार हो रही है! वर्तमान बकाया: ₹'.number_format($currentOutstanding, 2).', नया उधार: ₹'.number_format($newCredit, 2).'। कृपया नकद/ऑनलाइन भुगतान करें या पहले बकाया जमा करें।',
+            ]);
+        }
     }
 }

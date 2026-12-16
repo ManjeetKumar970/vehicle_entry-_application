@@ -27,8 +27,11 @@
                     </div>
 
                     <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-1">Contact Phone</label>
-                        <input type="text" name="company_phone" value="{{ old('company_phone') }}" class="w-full rounded-xl border-slate-300" />
+                        <label class="block text-sm font-semibold text-slate-700 mb-1">Contact Phone (10 Digits)</label>
+                        <input type="text" name="company_phone" value="{{ old('company_phone') }}"
+                               inputmode="numeric" pattern="\d{10}" minlength="10" maxlength="10"
+                               oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)"
+                               class="w-full rounded-xl border-slate-300" />
                     </div>
 
                     <div>

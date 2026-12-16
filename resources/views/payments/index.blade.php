@@ -3,6 +3,12 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <form method="GET" action="{{ route('payments.index') }}" class="flex flex-wrap items-center gap-2.5 flex-1">
                 <input type="text" name="search" value="{{ $search }}" placeholder="Receipt No / Reference..." class="rounded-xl border-slate-300 text-sm w-48" />
+                <select name="owner_id" class="rounded-xl border-slate-300 text-sm">
+                    <option value="">All Owners</option>
+                    @foreach ($owners as $o)
+                        <option value="{{ $o->id }}" {{ (string) $ownerId === (string) $o->id ? 'selected' : '' }}>{{ $o->name }}</option>
+                    @endforeach
+                </select>
                 <select name="vehicle_id" class="rounded-xl border-slate-300 text-sm">
                     <option value="">All Vehicles</option>
                     @foreach ($vehicles as $v)
@@ -28,10 +34,11 @@
                     <thead class="bg-navy-800 text-white">
                         <tr>
                             <th class="px-4 py-3 text-left">Receipt No / Date</th>
-                            <th class="px-4 py-3 text-left">Vehicle</th>
+                            <th class="px-4 py-3 text-left">Owner / Vehicle</th>
                             <th class="px-4 py-3 text-left">Mode / Ref</th>
                             <th class="px-4 py-3 text-left">FIFO Allocated DOs</th>
-                            <th class="px-4 py-3 text-right">Amount</th>
+                            <th class="px-4 py-3 text-right">Paid Amount</th>
+                            <th class="px-4 py-3 text-right">Discount</th>
                             <th class="px-4 py-3 text-right">Advance</th>
                             <th class="px-4 py-3 text-right">Actions</th>
                         </tr>
@@ -43,14 +50,33 @@
                                     <a href="{{ route('payments.receipt', $p) }}" class="font-bold text-blue-700 hover:underline">{{ $p->receipt_no }}</a>
                                     <div class="text-xs text-slate-500">{{ $p->pay_date->format('d-m-Y') }}</div>
                                 </td>
-                                <td class="px-4 py-3 font-semibold">{{ $p->vehicle?->code }} — {{ $p->vehicle?->number }}</td>
+                                <td class="px-4 py-3">
+                                    @if ($p->vehicle)
+                                        <div class="font-semibold">{{ $p->vehicle->code }} — {{ $p->vehicle->number }}</div>
+                                        @if ($p->owner || $p->vehicle->owner)
+                                            <div class="text-xs text-slate-500">{{ $p->owner?->name ?? $p->vehicle->owner?->name }}</div>
+                                        @endif
+                                    @else
+                                        <div class="font-bold text-indigo-700">{{ $p->owner?->name ?? '-' }}</div>
+                                        <div class="text-xs text-indigo-600 font-semibold">Owner-Level (All Vehicles)</div>
+                                    @endif
+                                </td>
                                 <td class="px-4 py-3 text-xs">{{ $p->mode->value }} {{ $p->reference ? "({$p->reference})" : '' }}</td>
                                 <td class="px-4 py-3 text-xs text-slate-600">
                                     @foreach ($p->allocations as $alloc)
-                                        <div>{{ $alloc->deliveryOrder?->do_no }}: <strong>{{ \App\Support\MoneyHelper::formatInr($alloc->amount) }}</strong></div>
+                                        <div>
+                                            {{ $alloc->deliveryOrder?->do_no }}
+                                            @if ($p->isOwnerLevel() && $alloc->deliveryOrder?->vehicle_number)
+                                                <span class="text-slate-400">({{ $alloc->deliveryOrder->vehicle_number }})</span>
+                                            @endif
+                                            : <strong>{{ \App\Support\MoneyHelper::formatInr($alloc->amount) }}</strong>
+                                        </div>
                                     @endforeach
                                 </td>
                                 <td class="px-4 py-3 text-right font-bold text-emerald-700">{{ \App\Support\MoneyHelper::formatInr($p->amount) }}</td>
+                                <td class="px-4 py-3 text-right font-semibold text-orange-700">
+                                    {{ (float) $p->discount_amount > 0 ? \App\Support\MoneyHelper::formatInr($p->discount_amount) : '-' }}
+                                </td>
                                 <td class="px-4 py-3 text-right text-amber-700">{{ \App\Support\MoneyHelper::formatInr($p->unallocated_amount) }}</td>
                                 <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
                                     <a href="{{ route('payments.receipt', $p) }}" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold">Receipt</a>
@@ -67,7 +93,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">No credit payments recorded yet.</td></tr>
+                            <tr><td colspan="8" class="px-4 py-8 text-center text-slate-500">No credit payments recorded yet.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

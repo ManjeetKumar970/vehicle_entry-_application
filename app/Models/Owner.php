@@ -22,6 +22,7 @@ class Owner extends Model
         'mobile',
         'address',
         'credit_limit',
+        'opening_balance',
         'note',
         'is_active',
         'created_by',
@@ -31,6 +32,7 @@ class Owner extends Model
     {
         return [
             'credit_limit' => 'decimal:2',
+            'opening_balance' => 'decimal:2',
             'is_active' => 'boolean',
         ];
     }
@@ -60,6 +62,11 @@ class Owner extends Model
         return $this->hasMany(DeliveryOrder::class);
     }
 
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
@@ -73,7 +80,7 @@ class Owner extends Model
         $vehicles = $this->vehicles()->withTrashed()->get(['id', 'opening_balance']);
         $vehicleIds = $vehicles->pluck('id');
 
-        $openingTotal = (float) $vehicles->sum('opening_balance');
+        $openingTotal = (float) $this->opening_balance + (float) $vehicles->sum('opening_balance');
 
         $doNetCredit = (float) DeliveryOrder::query()
             ->where('status', DoStatus::Active->value)
@@ -86,9 +93,15 @@ class Owner extends Model
             ->selectRaw('COALESCE(SUM(amount - received_amount), 0) as net')
             ->value('net');
 
-        $paymentsTotal = $vehicleIds->isNotEmpty()
-            ? (float) Payment::query()->whereIn('vehicle_id', $vehicleIds)->sum('amount')
-            : 0.0;
+        $paymentsTotal = (float) Payment::query()
+            ->where(function (Builder $query) use ($vehicleIds) {
+                $query->where('owner_id', $this->id);
+                if ($vehicleIds->isNotEmpty()) {
+                    $query->orWhereIn('vehicle_id', $vehicleIds);
+                }
+            })
+            ->selectRaw('COALESCE(SUM(amount + discount_amount), 0) as settled')
+            ->value('settled');
 
         return round($openingTotal + $doNetCredit - $paymentsTotal, 2);
     }

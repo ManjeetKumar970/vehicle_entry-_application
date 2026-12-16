@@ -20,7 +20,12 @@ class AuditLogController extends Controller
         $event = trim((string) $request->input('event'));
         $causerId = $request->input('causer_id');
         $dateFrom = $request->input('date_from');
+        $timeFrom = $request->input('time_from');
         $dateTo = $request->input('date_to');
+        $timeTo = $request->input('time_to');
+
+        $fromAt = $dateFrom ? "{$dateFrom} ".($timeFrom ?: '00:00').':00' : null;
+        $toAt = $dateTo ? "{$dateTo} ".($timeTo ?: '23:59').':59' : null;
 
         $activities = Activity::query()
             ->with('causer')
@@ -30,8 +35,8 @@ class AuditLogController extends Controller
             ->when($logName !== '', fn ($q) => $q->where('log_name', $logName))
             ->when($event !== '', fn ($q) => $q->where('event', $event))
             ->when($causerId, fn ($q) => $q->where('causer_id', $causerId)->where('causer_type', User::class))
-            ->when($dateFrom, fn ($q) => $q->whereDate('created_at', '>=', $dateFrom))
-            ->when($dateTo, fn ($q) => $q->whereDate('created_at', '<=', $dateTo))
+            ->when($fromAt, fn ($q) => $q->where('created_at', '>=', $fromAt))
+            ->when($toAt, fn ($q) => $q->where('created_at', '<=', $toAt))
             ->orderByDesc('id')
             ->paginate(25)
             ->withQueryString();
@@ -53,7 +58,9 @@ class AuditLogController extends Controller
             'event',
             'causerId',
             'dateFrom',
-            'dateTo'
+            'timeFrom',
+            'dateTo',
+            'timeTo'
         ));
     }
 }
